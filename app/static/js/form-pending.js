@@ -1,5 +1,10 @@
 "use strict";
 
+document.querySelectorAll("[data-dismissible-tip]").forEach((tip) => {
+  const closeButton = tip.querySelector("[data-dismiss-tip]");
+  closeButton?.addEventListener("click", () => tip.remove());
+});
+
 const chatScrollStorageKey = "chat-scroll-after-send";
 const submittedChatPath = sessionStorage.getItem(chatScrollStorageKey);
 

@@ -110,6 +110,10 @@ def test_static_pending_script_is_mounted():
         response.text
     )
     assert "submitButton.disabled = !hasSelectedDocument()" in response.text
+    assert 'tip.querySelector("[data-dismiss-tip]")' in response.text
+    assert 'closeButton?.addEventListener("click", () => tip.remove())' in (
+        response.text
+    )
     assert 'fileInput.addEventListener("change"' in response.text
     assert "form.requestSubmit()" in response.text
     assert 'form.addEventListener("submit", async (event) =>' in response.text
@@ -129,6 +133,16 @@ def test_upload_form_starts_processing_when_pdf_is_selected():
 
     assert response.status_code == 200
     assert 'class="upload-layout"' in response.text
+    assert 'class="upload-intro-tip"' in response.text
+    assert '<h1 id="page-title">Загрузить документ</h1>' in response.text
+    assert "Добавьте PDF на грузинском или английском языке." in (
+        response.text
+    )
+    assert 'type="button"' in response.text
+    assert 'aria-label="Скрыть подсказку"' in response.text
+    assert "data-dismissible-tip" in response.text
+    assert "data-dismiss-tip" in response.text
+    assert 'class="page-heading"' not in response.text
     assert 'id="pdf-file" name="file" type="file"' in response.text
     assert "Выбор файла сразу начнёт загрузку и индексацию." in response.text
     assert '<button class="button button-primary" type="submit">' not in response.text

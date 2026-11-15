@@ -10,13 +10,28 @@
 {% endblock %}
 
 {% block content %}
-  <section class="page-heading" aria-labelledby="page-title">
-    <p class="eyebrow">Пополнить библиотеку</p>
-    <h1 id="page-title">Загрузить документ</h1>
-    <p class="page-description">
-      Добавьте PDF, чтобы извлечь текст и подготовить его к поиску. Поддерживаются
-      файлы размером до {{ max_upload_mib }} МиБ.
-    </p>
+  <section
+    class="upload-intro-tip"
+    aria-labelledby="page-title"
+    data-dismissible-tip
+  >
+    <div>
+      <h1 id="page-title">Загрузить документ</h1>
+      <p>
+        Добавьте PDF на грузинском или английском языке.
+      </p>
+      <p>
+        Поддерживаются файлы размером до {{ max_upload_mib }} МБ.
+      </p>
+    </div>
+    <button
+      class="upload-tip-close"
+      type="button"
+      aria-label="Скрыть подсказку"
+      data-dismiss-tip
+    >
+      <span aria-hidden="true">&times;</span>
+    </button>
   </section>
 
   {% if error %}
@@ -39,17 +54,9 @@
       enctype="multipart/form-data"
       data-vector-upload-form
     >
-      <div class="upload-card-heading">
-        <span class="upload-card-icon" aria-hidden="true">↑</span>
-        <div>
-          <h2>Выберите файл</h2>
-          <p>Загрузите PDF с грузинским документом</p>
-        </div>
-      </div>
       <div class="form-field">
-        <label for="pdf-file">PDF-файл</label>
         <input id="pdf-file" name="file" type="file" accept="application/pdf,.pdf" required aria-describedby="file-help">
-        <p class="field-help" id="file-help">Выбор файла сразу начнёт загрузку и индексацию. Только PDF · до {{ max_upload_mib }} МиБ.</p>
+        <p class="field-help" id="file-help">Выбор файла сразу начнёт загрузку и индексацию. Только PDF · до {{ max_upload_mib }} МБ.</p>
         <noscript>
           <p class="field-help">Для автоматического начала обработки включите JavaScript.</p>
         </noscript>
@@ -104,7 +111,7 @@
           <p>Индексация в Qdrant <span data-step-status>Ожидает</span></p>
         </li>
       </ol>
-      <a class="text-link" href="{{ url_for('documents') }}">Перейти в библиотеку <span aria-hidden="true">→</span></a>
+      <a class="text-link" href="{{ url_for('documents') }}">Перейти к файлу <span aria-hidden="true">→</span></a>
     </aside>
   </div>
 {% endblock %}
