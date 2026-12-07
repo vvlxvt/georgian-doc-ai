@@ -1,13 +1,7 @@
 {% extends "base.html" %}
 
 {% block title %}Загрузить PDF — Georgian Document RAG{% endblock %}
-{% block meta_description %}Загрузите грузинский PDF для извлечения текста и поиска по документу.{% endblock %}
-
-{% block navigation %}
-  <a class="nav-link" href="{{ url_for('home') }}">Главная</a>
-  <a class="nav-link" href="{{ url_for('documents') }}">Документы</a>
-  <a class="nav-link is-active" href="{{ url_for('upload_form') }}" aria-current="page">Загрузить PDF</a>
-{% endblock %}
+{% block meta_description %}Загрузите грузинский или английский PDF для извлечения текста и поиска по документу.{% endblock %}
 
 {% block content %}
   <section

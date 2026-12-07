@@ -67,13 +67,13 @@ rejected.
 
 The UI provides:
 
-- `/` — overview.
+- `/` — initial page with PDF upload and live processing progress.
 - `/documents` — records stored in SQLite. This page does not verify whether
   corresponding vectors are present in Qdrant. The filename links to the
   original PDF when available in `data/documents/` or as a matching file in
   `data/input/`; each document can also be deleted with its pages, chunks, and
   Qdrant vectors. Select documents here to start a chat scoped to them.
-- `/upload` — PDF upload and indexing through the existing document pipeline.
+- `/upload` — compatibility URL for the initial PDF upload page.
   Files must have a `.pdf` extension and PDF signature; maximum size is 50 MiB.
 - `/health` — web-process liveness only; it does not replace `main.py preflight`.
 

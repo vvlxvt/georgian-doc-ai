@@ -77,7 +77,7 @@
 
 - `app/web.py` — FastAPI factory, static mount, same-origin middleware;
 - `app/web_dependencies.py` — request-scoped session;
-- `app/web_routes.py` — страницы и формы: `/`, `/documents`, `/upload`, `/documents/{id}/original`, `/chats`, `/chats/{id}`, `/health`;
+- `app/web_routes.py` — страницы и формы: `/` (начальная загрузка PDF), `/documents`, `/upload` (совместимый адрес), `/documents/{id}/original`, `/chats`, `/chats/{id}`, `/health`;
 - `app/templates/` — шаблоны Jinja2, UI на русском;
 - `app/static/css` и `app/static/js` — визуальные отступы, pending-state и клиентское поведение чатов.
 

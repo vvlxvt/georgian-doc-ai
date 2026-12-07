@@ -43,11 +43,19 @@
       </table>
     </div>
   {% else %}
-    <div class="no-documents">
-      <p>
-        Чатов ещё нет. Выберите документы на странице
-        <a href="{{ url_for('documents') }}">Документы</a>, чтобы создать первый чат.
-      </p>
+    <div class="no-documents" role="status">
+      <h2>Чаты ещё не созданы</h2>
+      {% if chat_schema_ready %}
+        <p>Выберите документы, чтобы начать первый чат.</p>
+      {% else %}
+        <p>
+          Схема чатов ещё не создана в базе данных. Выполните миграции:
+          <code>.\venv\Scripts\alembic.exe upgrade head</code>
+        </p>
+      {% endif %}
+      <a class="button button-primary" href="{{ url_for('documents') }}">
+        Перейти к документам
+      </a>
     </div>
   {% endif %}
 {% endblock %}

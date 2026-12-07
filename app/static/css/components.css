@@ -511,7 +511,7 @@ h2 {
   max-width: 44rem;
   margin-bottom: 0;
   color: var(--color-muted);
-  font-size: 0.95rem;
+  font-size: 1.45rem;
 }
 
 .button {
@@ -984,6 +984,14 @@ h2 {
   flex-wrap: wrap;
   gap: 0.75rem;
   margin-top: 1rem;
+  position: sticky;
+  bottom: 0;
+  padding: 1rem;
+  border: 1px solid var(--color-border);
+  border-radius: 0.95rem 0.95rem 0 0;
+  background: var(--color-surface);
+  box-shadow: 0 -2px 8px rgb(0 0 0 / 8%);
+  z-index: 10;
 }
 
 .document-chat-form .form-pending {
@@ -1267,7 +1275,7 @@ h2 {
 
 .upload-status-badge[data-status="processing"] {
   color: #315f4c;
-  background: #e4f0e7;
+  background: #71e58e;
 }
 
 .upload-status-badge[data-status="completed"] {

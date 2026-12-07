@@ -21,7 +21,7 @@ from fastapi import (
 )
 from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import func, select
+from sqlalchemy import func, inspect, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.chat import ChatService
@@ -30,7 +30,9 @@ from app.models import (
     Chat,
     Document,
     DocumentPage,
+    Message,
     PageStatus,
+    chat_documents,
 )
 from app.repositories import ChatRepository
 from app.web_dependencies import get_session
@@ -138,8 +140,8 @@ def _llm_failure_message(error: LLMError) -> str:
 def home(request: Request):
     return templates.TemplateResponse(
         request=request,
-        name="home.html",
-        context={},
+        name="index.html",
+        context={"max_upload_mib": MAX_UPLOAD_BYTES // (1024 * 1024)},
     )
 
 
@@ -361,7 +363,7 @@ def _stored_original_path(document: Document) -> Path | None:
 def upload_form(request: Request):
     return templates.TemplateResponse(
         request=request,
-        name="upload.html",
+        name="index.html",
         context={"max_upload_mib": MAX_UPLOAD_BYTES // (1024 * 1024)},
     )
 
@@ -547,7 +549,7 @@ async def upload_document(
                     status_code = 503
                 return templates.TemplateResponse(
                     request=request,
-                    name="upload.html",
+                    name="index.html",
                     context={
                         "error": error,
                         "document_id": document_id,
@@ -586,7 +588,7 @@ async def upload_document(
 
     return templates.TemplateResponse(
         request=request,
-        name="upload.html",
+        name="index.html",
         context={
             "error": error,
             "document_id": document_id,
@@ -620,6 +622,19 @@ def chats_list(
     request: Request,
     session: Session = Depends(get_session),
 ):
+    required_tables = {
+        Chat.__tablename__,
+        Message.__tablename__,
+        chat_documents.name,
+    }
+    existing_tables = set(inspect(session.get_bind()).get_table_names())
+    if not required_tables.issubset(existing_tables):
+        return templates.TemplateResponse(
+            request=request,
+            name="chats.html",
+            context={"chats": [], "chat_schema_ready": False},
+        )
+
     repository = ChatRepository(session)
     chats = repository.list_all()
     for chat in chats:
@@ -628,7 +643,7 @@ def chats_list(
     return templates.TemplateResponse(
         request=request,
         name="chats.html",
-        context={"chats": chats},
+        context={"chats": chats, "chat_schema_ready": True},
     )
 
 

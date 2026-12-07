@@ -48,20 +48,28 @@ def test_health_route_reports_web_process_liveness():
     assert response.json() == {"status": "ok"}
 
 
-def test_home_page_renders_shared_layout_and_russian_content():
+def test_initial_page_renders_pdf_upload_form():
     with TestClient(app) as client:
         response = client.get("/")
 
     assert response.status_code == 200
     assert '<html lang="ru">' in response.text
-    assert "<title>Главная — Georgian Document RAG</title>" in response.text
-    assert "Находите ответы в документах" in response.text
-    assert "Выбрать документы" in response.text
-    assert "Задайте вопрос" not in response.text
-    assert "/ask" not in response.text
+    assert "<title>Загрузить PDF — Georgian Document RAG</title>" in response.text
+    assert 'id="pdf-file" name="file" type="file"' in response.text
+    assert "data-vector-upload-form" in response.text
+    assert "data-upload-progress" in response.text
     assert '<div class="app-shell">' in response.text
-    assert 'class="nav-link is-active" href="http://testserver/"' in response.text
+    nav_start = response.text.index('<nav class="site-nav"')
+    nav_end = response.text.index("</nav>", nav_start)
+    assert (
+        '<a class="nav-link is-active" href="http://testserver/" '
+        'aria-current="page">Загрузить PDF</a>'
+    ) in response.text[nav_start:nav_end]
+    assert "Находите ответы в документах" not in response.text
+    assert "Главная" not in response.text
     assert "data-vector-upload-status" in response.text
+    assert 'href="http://testserver/static/images/kartuli_doc.ico"' in response.text
+    assert 'src="http://testserver/static/images/kartuli_doc.ico"' in response.text
     assert "Загрузка в векторную БД" in response.text
     assert 'class="nav-upload-status"' in response.text
     assert "nav-upload-dots" in response.text
@@ -72,7 +80,6 @@ def test_home_page_renders_shared_layout_and_russian_content():
     assert 'role="status"' in upload_status_markup
     assert 'aria-live="polite"' in upload_status_markup
     assert "hidden" in upload_status_markup
-    assert 'class="dashboard-hero"' in response.text
     assert "/static/css/main.css" in response.text
 
 
@@ -82,6 +89,14 @@ def test_static_stylesheet_is_mounted():
 
     assert response.status_code == 200
     assert "focus-visible" in response.text
+
+
+def test_favicon_asset_is_mounted():
+    with TestClient(app) as client:
+        response = client.get("/static/images/kartuli_doc.ico")
+
+    assert response.status_code == 200
+    assert response.content.startswith(b"\x00\x00\x01\x00")
 
 
 def test_static_pending_script_is_mounted():
@@ -135,9 +150,7 @@ def test_upload_form_starts_processing_when_pdf_is_selected():
     assert 'class="upload-layout"' in response.text
     assert 'class="upload-intro-tip"' in response.text
     assert '<h1 id="page-title">Загрузить документ</h1>' in response.text
-    assert "Добавьте PDF на грузинском или английском языке." in (
-        response.text
-    )
+    assert "Добавьте PDF на грузинском или английском языке." in (response.text)
     assert 'type="button"' in response.text
     assert 'aria-label="Скрыть подсказку"' in response.text
     assert "data-dismissible-tip" in response.text
@@ -168,6 +181,9 @@ def test_documents_page_renders_empty_state(web_session_factory):
     assert "Пока нет документов" in response.text
     assert "не проверяет наличие векторов в Qdrant" in response.text
     assert 'class="empty-state-icon"' in response.text
+    assert '<a class="nav-link" href="http://testserver/">Загрузить PDF</a>' in (
+        response.text
+    )
 
 
 def test_documents_page_renders_delete_form(web_session_factory):
@@ -1035,12 +1051,38 @@ def test_chats_list_renders_empty_state(web_session_factory):
         response = client.get("/chats")
 
     assert response.status_code == 200
-    assert "Чатов ещё нет" in response.text
-    assert "Выберите документы на странице" in response.text
-    assert 'href="http://testserver/documents"' in response.text
+    assert "Чаты ещё не созданы" in response.text
+    assert "Выберите документы, чтобы начать первый чат." in response.text
+    assert 'class="button button-primary" href="http://testserver/documents"' in (
+        response.text
+    )
     assert "Документы для нового чата" not in response.text
     assert "Создать чат" not in response.text
     assert 'name="document_ids"' not in response.text
+
+
+def test_chats_list_shows_migration_guidance_when_chat_tables_are_missing():
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Document.__table__.create(engine)
+    application = create_app(session_factory=sessionmaker(bind=engine))
+
+    try:
+        with TestClient(application) as client:
+            response = client.get("/chats")
+    finally:
+        engine.dispose()
+
+    assert response.status_code == 200
+    assert "Чаты ещё не созданы" in response.text
+    assert "Схема чатов ещё не создана в базе данных." in response.text
+    assert r".\venv\Scripts\alembic.exe upgrade head" in response.text
+    assert 'class="button button-primary" href="http://testserver/documents"' in (
+        response.text
+    )
 
 
 def test_chats_list_renders_existing(web_session_factory):
