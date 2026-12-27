@@ -73,6 +73,7 @@ app/
   static/js/            Small browser enhancements
   config.py             Settings (pydantic-settings), env-backed, frozen
   preflight.py          validate_runtime(): schema, Qdrant, selected LLM, Tesseract
+  availability.py       User-facing, non-billable checks of LLM and Qdrant state
   database.py           engine + SessionLocal + init_db() (tests/convenience only)
   models.py             Document, DocumentPage, DocumentChunk
   repositories.py       DocumentChunkRepository (create/get/delete)

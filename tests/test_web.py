@@ -32,6 +32,27 @@ def web_session_factory():
     engine.dispose()
 
 
+@pytest.fixture(autouse=True)
+def service_statuses(monkeypatch):
+    """Keep availability checks off the network; tests edit the statuses."""
+    from app import dependencies
+    from app.availability import ServiceState, ServiceStatus
+
+    statuses = [
+        ServiceStatus(name, label, ServiceState.AVAILABLE, "OK")
+        for name, label in (
+            ("llm", "Нейросеть"),
+            ("vector_store", "Поиск по документам"),
+        )
+    ]
+    monkeypatch.setattr(
+        dependencies,
+        "get_service_availability",
+        lambda: SimpleNamespace(check=lambda refresh=False: tuple(statuses)),
+    )
+    return statuses
+
+
 def add_web_document(session_factory, filename="document.pdf", file_hash="a" * 64):
     with session_factory() as session:
         document = Document(filename=filename, file_hash=file_hash)
@@ -120,6 +141,7 @@ def test_static_pending_script_is_mounted():
         response.text
     )
     assert 'target?.scrollIntoView({ block: "end" })' in response.text
+    assert 'document.querySelectorAll("[data-service-status]")' in response.text
     assert "form.querySelector('input[name=\"chat_ids\"]:checked')" in response.text
     assert "Array.from(form.elements).filter(" in response.text
     assert 'element.name === "document_ids" && element.type === "checkbox"' in (
@@ -1135,8 +1157,7 @@ def test_shared_layout_displays_recent_chats_in_right_sidebar(web_session_factor
     assert 'aria-label="Отправить вопрос" disabled' not in chats_response.text
     assert 'placeholder="Напишите вопрос..."' in chat_response.text
     assert (
-        'data-pending-message="Ищу ответ в выбранных документах"'
-        in chat_response.text
+        'data-pending-message="Ищу ответ в выбранных документах"' in chat_response.text
     )
     assert "<textarea" in chat_response.text
     assert "</textarea>" in chat_response.text
@@ -1795,3 +1816,111 @@ def test_chat_view_lists_only_cited_sources_by_document(
     assert "second.pdf" not in numbered
     assert "#page=5" in legacy
     assert "стр. 6" not in legacy
+
+
+def make_unavailable(statuses, name, message):
+    from dataclasses import replace
+
+    from app.availability import ServiceState
+
+    for index, status in enumerate(statuses):
+        if status.name == name:
+            statuses[index] = replace(
+                status, state=ServiceState.UNAVAILABLE, message=message
+            )
+
+
+def test_service_status_route_reports_unavailable_service(service_statuses):
+    with TestClient(app) as client:
+        assert client.get("/services/status").json()["can_answer"] is True
+        make_unavailable(service_statuses, "llm", "Модель не отвечает.")
+        response = client.get("/services/status?refresh=true")
+
+    assert response.status_code == 200
+    assert response.json()["can_answer"] is False
+    assert response.json()["services"][0] == {
+        "name": "llm",
+        "label": "Нейросеть",
+        "state": "unavailable",
+        "message": "Модель не отвечает.",
+    }
+
+
+def test_chat_view_contains_service_status_panel(web_session_factory):
+    chat_id = add_web_chat(web_session_factory)
+
+    with TestClient(create_app(session_factory=web_session_factory)) as client:
+        response = client.get(f"/chats/{chat_id}")
+
+    assert 'data-status-url="http://testserver/services/status"' in response.text
+
+
+@pytest.mark.parametrize(
+    ("unavailable", "embedding_loaded", "expected"),
+    [
+        ("vector_store", True, "Поиск по документам: База не отвечает."),
+        (None, False, "Модель поиска не загрузилась"),
+        (None, True, "хотя внешние службы отвечают"),
+    ],
+)
+def test_send_message_names_the_service_that_prevented_search(
+    web_session_factory,
+    monkeypatch,
+    service_statuses,
+    unavailable,
+    embedding_loaded,
+    expected,
+):
+    from app import dependencies
+
+    def fail():
+        raise ConnectionError("private address")
+
+    monkeypatch.setattr(dependencies, "create_rag_pipeline", fail)
+    monkeypatch.setattr(
+        dependencies,
+        "get_embedding_service",
+        SimpleNamespace(
+            cache_info=lambda: SimpleNamespace(currsize=int(embedding_loaded))
+        ),
+    )
+    if unavailable:
+        make_unavailable(service_statuses, unavailable, "База не отвечает.")
+    chat_id = add_web_chat(web_session_factory)
+
+    with TestClient(create_app(session_factory=web_session_factory)) as client:
+        response = client.post(
+            f"/chats/{chat_id}/messages", data={"content": "Каков срок?"}
+        )
+
+    assert response.status_code == 503
+    assert expected in response.text
+    assert "private address" not in response.text
+    assert ">Каков срок?</textarea>" in response.text
+
+
+@pytest.mark.parametrize(
+    ("category", "explained"), [("upstream", True), ("validation", False)]
+)
+def test_send_message_explains_llm_failure_by_model_state(
+    web_session_factory, monkeypatch, service_statuses, category, explained
+):
+    from app import dependencies
+    from app.llm import LLMError, LLMErrorCategory
+
+    class BrokenRAGPipeline:
+        def answer_with_sources(self, question, **kwargs):
+            raise LLMError(
+                LLMErrorCategory(category), "private", provider="p", model="m"
+            )
+
+    monkeypatch.setattr(dependencies, "create_rag_pipeline", BrokenRAGPipeline)
+    make_unavailable(service_statuses, "llm", "Модель не отвечает.")
+    chat_id = add_web_chat(web_session_factory)
+
+    with TestClient(create_app(session_factory=web_session_factory)) as client:
+        response = client.post(
+            f"/chats/{chat_id}/messages", data={"content": "Каков срок?"}
+        )
+
+    assert ("Нейросеть: Модель не отвечает." in response.text) is explained

@@ -13,16 +13,19 @@ const currentChatPath = chatComposer?.dataset.chatUrl
   ? new URL(chatComposer.dataset.chatUrl, window.location.href).pathname
   : window.location.pathname;
 const slowAnswerSeconds = 30;
+const serviceRecheckMilliseconds = 30000;
+let scrollToLatestMessage = null;
 
 if (submittedChatPath) {
   sessionStorage.removeItem(chatScrollStorageKey);
   if (submittedChatPath === currentChatPath) {
-    requestAnimationFrame(() => {
+    scrollToLatestMessage = () => {
       const target =
         document.querySelector(".chat-main .alert") ||
         document.querySelector(".message-list")?.lastElementChild;
       target?.scrollIntoView({ block: "end" });
-    });
+    };
+    requestAnimationFrame(scrollToLatestMessage);
   }
 }
 
@@ -31,6 +34,98 @@ window.addEventListener("pageshow", (event) => {
   if (event.persisted && chatComposer?.getAttribute("aria-busy") === "true") {
     window.location.replace(chatComposer.dataset.chatUrl);
   }
+});
+
+const serviceStateLabels = {
+  available: "доступно",
+  degraded: "возможны сбои",
+  unavailable: "недоступно",
+};
+
+document.querySelectorAll("[data-service-status]").forEach((panel) => {
+  const details = panel.querySelector("[data-status-details]");
+  const summary = panel.querySelector("[data-status-summary]");
+  const list = panel.querySelector("[data-status-list]");
+  const refreshButton = panel.querySelector("[data-status-refresh]");
+  const dock = panel.closest(".chat-dock");
+  let recheckTimer = null;
+
+  const showStatus = (state, message, services = []) => {
+    // Open the explanation once per outage; an error alert already contains it.
+    if (state !== panel.dataset.state) {
+      details.open =
+        state === "unavailable" && !document.querySelector(".chat-main .alert");
+    }
+    panel.dataset.state = state;
+    if (summary.textContent !== message) {
+      summary.textContent = message;
+    }
+    list.replaceChildren(
+      ...services.map((service) => {
+        const item = document.createElement("li");
+        const label = document.createElement("strong");
+        label.textContent = `${service.label} — ${
+          serviceStateLabels[service.state] || service.state
+        }. `;
+        item.append(label, service.message);
+        return item;
+      }),
+    );
+    dock?.parentElement.style.setProperty(
+      "--chat-dock-height",
+      `${dock.offsetHeight}px`,
+    );
+    scrollToLatestMessage?.();
+    scrollToLatestMessage = null;
+  };
+
+  const checkServices = async (refresh) => {
+    window.clearTimeout(recheckTimer);
+    refreshButton.disabled = true;
+    try {
+      const response = await fetch(
+        `${panel.dataset.statusUrl}${refresh ? "?refresh=true" : ""}`,
+      );
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const status = await response.json();
+      if (!status.can_answer) {
+        showStatus(
+          "unavailable",
+          "Сейчас ответ получить нельзя",
+          status.services,
+        );
+      } else if (status.services.some(({ state }) => state === "degraded")) {
+        showStatus("degraded", "Ответ может не прийти", status.services);
+      } else {
+        showStatus("available", "Нейросеть готова отвечать", status.services);
+      }
+    } catch {
+      showStatus(
+        "unavailable",
+        "Приложение не отвечает. Проверьте, что веб-сервер запущен.",
+      );
+    } finally {
+      refreshButton.disabled = false;
+    }
+    if (panel.dataset.state !== "available") {
+      recheckTimer = window.setTimeout(recheckWhenVisible, serviceRecheckMilliseconds);
+    }
+  };
+
+  const recheckWhenVisible = () => {
+    // Do not repeat checks in a hidden tab or while an answer is being prepared.
+    if (document.hidden || chatComposer?.getAttribute("aria-busy") === "true") {
+      recheckTimer = window.setTimeout(recheckWhenVisible, serviceRecheckMilliseconds);
+      return;
+    }
+    checkServices(true);
+  };
+
+  refreshButton.addEventListener("click", () => checkServices(true));
+  panel.hidden = false;
+  checkServices(false);
 });
 
 const createPendingAnswer = (message) => {

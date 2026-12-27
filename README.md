@@ -85,6 +85,12 @@ The UI provides:
 - `/upload` — compatibility URL for the initial PDF upload page.
   Files must have a `.pdf` extension and PDF signature; maximum size is 50 MiB.
 - `/health` — web-process liveness only; it does not replace `main.py preflight`.
+- `/services/status` — JSON availability of the LLM, Qdrant, and the embedding
+  model. The chat page shows it above the composer, explains why an answer is not
+  possible, and rechecks every 30 seconds until everything is available. For
+  OpenRouter it reads the key limits and the model's provider status; for Ollama,
+  the installed models. These requests are free and contain no prompt. Results are
+  cached for 15 seconds. A model that looks available can still fail to answer.
 
 Uploaded files are streamed to a temporary file, indexed, and then stored as
 `data/documents/<sha256>.pdf`; the submitted filename is never used as a

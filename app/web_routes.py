@@ -24,6 +24,7 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, inspect, select
 from sqlalchemy.orm import Session, selectinload
 
+from app.availability import ServiceState, ServiceStatus
 from app.chat import ChatService, load_source_references
 from app.citations import cited_sources
 from app.context import SourceReference
@@ -185,6 +186,72 @@ def _llm_failure_message(error: LLMError) -> str:
             "Ответ провайдера не прошёл проверку. Попробуйте переформулировать вопрос."
         )
     return "Не удалось получить ответ от LLM-провайдера. Проверьте его доступность."
+
+
+# Failures that an unavailable provider or model can explain.
+_AVAILABILITY_ERROR_CATEGORIES = {
+    LLMErrorCategory.CONNECTION,
+    LLMErrorCategory.TIMEOUT,
+    LLMErrorCategory.RATE_LIMIT,
+    LLMErrorCategory.UPSTREAM,
+    LLMErrorCategory.OUTCOME_UNKNOWN,
+}
+
+
+def _check_services(refresh: bool = False) -> tuple[ServiceStatus, ...]:
+    from app.dependencies import get_service_availability
+
+    return get_service_availability().check(refresh=refresh)
+
+
+def _unavailable_reasons(services: tuple[ServiceStatus, ...]) -> list[str]:
+    return [
+        f"{service.label}: {service.message}"
+        for service in services
+        if service.state is ServiceState.UNAVAILABLE
+    ]
+
+
+def _explain_llm_failure(error: LLMError) -> str:
+    message = _llm_failure_message(error)
+    if error.category in _AVAILABILITY_ERROR_CATEGORIES:
+        message = " ".join([message, *_unavailable_reasons(_check_services(True))])
+    return message
+
+
+def _explain_search_failure() -> str:
+    """Name the service that prevented the search, which precedes the LLM call."""
+    from app.dependencies import get_embedding_service
+
+    reasons = _unavailable_reasons(_check_services(refresh=True))
+    if reasons:
+        return " ".join(["Не удалось получить ответ.", *reasons])
+    if get_embedding_service.cache_info().currsize == 0:
+        return (
+            "Не удалось получить ответ. Модель поиска не загрузилась: проверьте "
+            "свободную память и журнал приложения."
+        )
+    return (
+        "Не удалось получить ответ, хотя внешние службы отвечают. Повторите попытку; "
+        "если ошибка повторится, проверьте журнал приложения."
+    )
+
+
+@router.get("/services/status", name="service_status")
+def service_status(refresh: bool = Query(default=False)) -> dict[str, object]:
+    services = _check_services(refresh)
+    return {
+        "can_answer": not _unavailable_reasons(services),
+        "services": [
+            {
+                "name": service.name,
+                "label": service.label,
+                "state": service.state.value,
+                "message": service.message,
+            }
+            for service in services
+        ],
+    }
 
 
 @router.get("/", name="home")
@@ -798,18 +865,18 @@ def send_message(
                             "llm_request_id": llm_error.provider_request_id,
                         },
                     )
-                    error = _llm_failure_message(llm_error)
+                    error = _explain_llm_failure(llm_error)
                 else:
                     logger.error(
                         "Chat message processing failed",
                         extra={"error_type": type(rag_result.error).__name__},
                     )
-                    error = "Не удалось получить ответ. Проверьте доступность служб."
+                    error = _explain_search_failure()
             session.commit()
         except Exception:
             session.rollback()
             logger.exception("Chat message processing failed")
-            error = "Не удалось отправить сообщение. Проверьте доступность служб."
+            error = _explain_search_failure()
             status_code = 503
 
     if error is None:

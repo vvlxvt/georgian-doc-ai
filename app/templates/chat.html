@@ -66,33 +66,51 @@
       <div class="alert alert-error" role="alert">{{ error }}</div>
     {% endif %}
 
-    <form
-      class="chat-composer"
-      action="{{ url_for('send_message', chat_id=chat.id) }}"
-      method="post"
-      data-chat-url="{{ url_for('chat_view', chat_id=chat.id) }}"
-    >
-      <label class="visually-hidden" for="content">Ваш вопрос</label>
-      <textarea
-        id="content"
-        name="content"
-        data-pending-message="Ищу ответ в выбранных документах"
-        placeholder="Напишите вопрос..."
-        maxlength="{{ max_question_chars }}"
-        required
-        rows="1"
-      >{{ content or '' }}</textarea>
-      <button class="button-primary" type="submit" aria-label="Отправить вопрос">
-        <span aria-hidden="true">▶</span>
-      </button>
-      <span
-        class="visually-hidden"
-        data-pending-status
-        data-question-edit-status
-        role="status"
-        aria-live="polite"
+    <div class="chat-dock">
+      <section
+        class="service-status"
+        aria-label="Доступность служб"
+        data-service-status
+        data-status-url="{{ url_for('service_status') }}"
+        data-state="checking"
         hidden
-      ></span>
-    </form>
+      >
+        <span class="service-status-dot" aria-hidden="true"></span>
+        <details data-status-details>
+          <summary data-status-summary role="status">Проверяем доступность нейросети...</summary>
+          <ul data-status-list></ul>
+        </details>
+        <button type="button" data-status-refresh>Проверить снова</button>
+      </section>
+
+      <form
+        class="chat-composer"
+        action="{{ url_for('send_message', chat_id=chat.id) }}"
+        method="post"
+        data-chat-url="{{ url_for('chat_view', chat_id=chat.id) }}"
+      >
+        <label class="visually-hidden" for="content">Ваш вопрос</label>
+        <textarea
+          id="content"
+          name="content"
+          data-pending-message="Ищу ответ в выбранных документах"
+          placeholder="Напишите вопрос..."
+          maxlength="{{ max_question_chars }}"
+          required
+          rows="1"
+        >{{ content or '' }}</textarea>
+        <button class="button-primary" type="submit" aria-label="Отправить вопрос">
+          <span aria-hidden="true">▶</span>
+        </button>
+        <span
+          class="visually-hidden"
+          data-pending-status
+          data-question-edit-status
+          role="status"
+          aria-live="polite"
+          hidden
+        ></span>
+      </form>
+    </div>
   </div>
 {% endblock %}

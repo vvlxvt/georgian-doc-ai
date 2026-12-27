@@ -1,8 +1,8 @@
 # Review Queue
 
 ## Status
-- Total: 13
-- Completed: 13
+- Total: 14
+- Completed: 14
 - Current: none
 - Blocked: 0
 
@@ -146,3 +146,12 @@ Fixed alongside this item: `PDFPage` required a `_doc_path` argument that `PDFRe
 **Limitations:** Small sample. The threshold filters most, not all, off-topic questions, and summary requests are borderline. Follow-up messages need a second embedding and Qdrant query.
 
 **Files:** `app/rag.py`, `app/chat.py`, `app/config.py`, `app/dependencies.py`, matching tests, `.env.example`, and documentation.
+
+### 14. [x] Show service availability and explain failed chat answers
+**Review:** Any failure outside the LLM call, such as an unreachable Qdrant, produced "Не удалось отправить сообщение. Проверьте доступность служб." without naming the service.
+
+**Changes:** Add `app/availability.py` and `/services/status`, show the state above the chat composer with automatic rechecks, and name the unavailable service after a failed message. OpenRouter checks use the free key and model-endpoint metadata requests. Sending stays enabled, because a check can be wrong. Providers and models are never switched automatically.
+
+**Limitations:** OpenRouter does not document its negative endpoint status codes; a model is reported as down only when every provider also has zero uptime for five minutes. A failed message can take up to about 16 seconds longer because of the checks.
+
+**Files:** `app/availability.py`, `app/dependencies.py`, `app/web_routes.py`, `app/templates/chat.html`, `app/static/`, matching tests, and documentation.

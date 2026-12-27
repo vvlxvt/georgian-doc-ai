@@ -421,7 +421,7 @@
 /* Keep the target above the sticky composer when it is scrolled into view. */
 .message-card,
 .chat-main .alert {
-  scroll-margin-bottom: 6rem;
+  scroll-margin-bottom: calc(var(--chat-dock-height, 4.75rem) + 1.75rem);
 }
 
 .message-user {
@@ -542,9 +542,102 @@
   text-align: center;
 }
 
-.chat-composer {
+.chat-dock {
   position: sticky;
   bottom: 0.75rem;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.service-status {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  padding: 0.55rem 0.9rem;
+  border: 1px solid var(--color-border);
+  border-radius: 0.85rem;
+  background: var(--color-surface);
+  font-size: 0.85rem;
+}
+
+.service-status[hidden] {
+  display: none;
+}
+
+.service-status[data-state="unavailable"] {
+  border-color: var(--color-danger);
+  background: var(--color-danger-soft);
+}
+
+.service-status-dot {
+  width: 0.6rem;
+  height: 0.6rem;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--color-muted);
+}
+
+.service-status[data-state="checking"] .service-status-dot {
+  animation: typing-dot 1.2s ease-in-out infinite;
+}
+
+.service-status[data-state="available"] .service-status-dot {
+  background: var(--color-accent);
+}
+
+.service-status[data-state="degraded"] .service-status-dot {
+  background: var(--color-focus);
+}
+
+.service-status[data-state="unavailable"] .service-status-dot {
+  background: var(--color-danger);
+}
+
+.service-status details {
+  flex: 1;
+  min-width: 0;
+}
+
+.service-status summary {
+  /* Leave room for the refresh button, so the explanation can use full width. */
+  padding-right: 8.5rem;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.service-status ul {
+  display: grid;
+  gap: 0.3rem;
+  max-height: 30vh;
+  margin: 0.4rem 0 0;
+  padding: 0;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  list-style: none;
+}
+
+.service-status button {
+  position: absolute;
+  top: 0.55rem;
+  right: 0.9rem;
+  padding: 0;
+  border: 0;
+  color: var(--color-accent-dark);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.service-status button:disabled {
+  opacity: 0.55;
+  cursor: progress;
+}
+
+.chat-composer {
+  position: relative;
   display: block;
   width: 100%;
   padding: 0;

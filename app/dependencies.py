@@ -4,6 +4,7 @@ from functools import lru_cache
 from qdrant_client import QdrantClient
 
 from app.answer import AnswerGenerator
+from app.availability import ServiceAvailability
 from app.chunking import TextChunker
 from app.config import settings
 from app.context import ContextBuilder
@@ -117,6 +118,14 @@ def get_chunk_indexer() -> ChunkIndexer:
     )
 
 
+@lru_cache(maxsize=1)
+def get_service_availability() -> ServiceAvailability:
+    return ServiceAvailability(
+        config=settings,
+        is_embedding_loaded=lambda: get_embedding_service.cache_info().currsize > 0,
+    )
+
+
 def create_document_pipeline(
     session,
     progress_callback: Callable[[str, str], None] | None = None,
@@ -144,6 +153,7 @@ def create_document_reindexer(session) -> DocumentReindexer:
 
 
 def reset_application_services() -> None:
+    get_service_availability.cache_clear()
     create_rag_pipeline.cache_clear()
     get_chunk_indexer.cache_clear()
     get_llm_service.cache_clear()
