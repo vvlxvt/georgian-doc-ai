@@ -2,9 +2,10 @@ import hashlib
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
+from uuid import uuid4
 
 from app.config import settings
-from app.models import Document, DocumentPage, PageStatus
+from app.models import Document, DocumentChunk, DocumentPage, PageStatus
 from app.pdf import PDFPage, PDFReader
 from app.repositories import DocumentChunkRepository
 
@@ -112,63 +113,63 @@ class DocumentPipeline:
         if not text:
             return
 
+        existing_page = self._get_page(document, page.page_number)
+        page_id = existing_page.id if existing_page else str(uuid4())
+        chunks = [
+            DocumentChunk(
+                id=str(uuid4()),
+                page_id=page_id,
+                page_number=page.page_number,
+                chunk_index=chunk.chunk_index,
+                text=chunk.text,
+            )
+            for chunk in self.text_chunker.chunk(
+                text=text,
+                page_number=page.page_number,
+            )
+        ]
+        new_ids = {chunk.id for chunk in chunks}
+
+        # Embedding and Qdrant calls are slow, so they must finish before the
+        # first SQLite write: an open write transaction blocks every other writer.
+        self.chunk_indexer.index_chunks(
+            chunks,
+            progress_callback=self.progress_callback,
+            document_id=document.id,
+            prune_stale=False,
+        )
+
         self._report_progress("storage", "processing")
-        db_page = self._get_or_create_page(
-            document=document,
-            page=page,
-        )
-
-        db_page.content_hash = page.content_hash
-        db_page.status = status
-        db_page.extraction_method = extraction_method
-        db_page.text = text
-        db_page.error = None
-
-        self.session.flush()
-
-        chunks = self.text_chunker.chunk(
-            text=text,
-            page_number=page.page_number,
-        )
-
-        previous_chunks = self.chunk_repository.get_by_page(db_page.id)
-        db_chunks = self.chunk_repository.create_many(
-            page_id=db_page.id,
-            page_number=page.page_number,
-            chunks=chunks,
-        )
-        self.session.flush()
-        self._report_progress("storage", "completed")
-
-        indexed = False
         try:
-            if self.progress_callback is None:
-                self.chunk_indexer.index_chunks(db_chunks)
-            else:
-                self.chunk_indexer.index_chunks(
-                    db_chunks,
-                    progress_callback=self.progress_callback,
-                )
-            indexed = True
-            self.chunk_repository.delete_by_ids({chunk.id for chunk in previous_chunks})
+            db_page = existing_page or DocumentPage(
+                id=page_id,
+                document_id=document.id,
+                page_number=page.page_number,
+            )
+            db_page.content_hash = page.content_hash
+            db_page.status = status
+            db_page.extraction_method = extraction_method
+            db_page.text = text
+            db_page.error = None
+            self.session.add(db_page)
+            self.session.flush()
+
+            previous_ids = {
+                chunk.id for chunk in self.chunk_repository.get_by_page(page_id)
+            }
+            self.session.add_all(chunks)
+            self.chunk_repository.delete_by_ids(previous_ids)
             self.session.commit()
         except Exception:
             self.session.rollback()
-
-            if indexed:
-                self._restore_previous_vectors(previous_chunks, db_page.id)
-
             self._report_progress("storage", "failed")
+            self.chunk_indexer.delete_vectors(new_ids)
             raise
 
+        self.chunk_indexer.delete_vectors(previous_ids)
+        self._report_progress("storage", "completed")
+
         print(f"Page {page.page_number}: " f"{extraction_method}, {len(chunks)} chunks")
-
-    def _restore_previous_vectors(self, previous_chunks, page_id: str) -> None:
-        if previous_chunks:
-            self.chunk_indexer.index_chunks(previous_chunks)
-            return
-
-        self.chunk_indexer.vector_store.delete_by_page(page_id)
 
     def _get_or_create_page(
         self,
@@ -204,7 +205,9 @@ class DocumentPipeline:
             page_number=page.page_number,
         )
 
-        if len(page.text) >= self.min_text_length:
+        native_text = self.text_normalizer.normalize(page.text)
+
+        if native_text and len(native_text) >= self.min_text_length:
             page.content_hash = self._hash_text(page.text)
 
             if self._is_already_processed(

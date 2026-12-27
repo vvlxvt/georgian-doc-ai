@@ -8,7 +8,7 @@ Source documents may be in English, Georgian, or contain both languages. Answers
 
 Ingestion and query paths are separate:
 
-- **Ingestion**: `app/pipeline.py` reads each PDF page (`app/pdf.py`). If its native text layer contains at least `MIN_TEXT_LENGTH` characters, that text is used directly regardless of whether it is English or Georgian. Shorter or missing native text falls back to Tesseract OCR (`app/ocr.py`), configured with both `kat` (Georgian) and `eng` (English) by default. Tesseract recognizes both languages together, including mixed-language pages; the application does not detect a single page language or choose one OCR language dynamically. The extracted text is normalized (`app/text.py`), chunked by characters (`app/chunking.py`), stored in SQLite (`app/models.py`, `app/repositories.py`), and indexed in Qdrant (`app/indexing.py`, `app/qdrant_store.py`).
+- **Ingestion**: `app/pipeline.py` reads each PDF page (`app/pdf.py`). If its native text layer contains at least `MIN_TEXT_LENGTH` characters after whitespace normalization, that text is used directly regardless of whether it is English or Georgian. Shorter or missing native text falls back to Tesseract OCR (`app/ocr.py`), configured with both `kat` (Georgian) and `eng` (English) by default. Tesseract recognizes both languages together, including mixed-language pages; the application does not detect a single page language or choose one OCR language dynamically. The extracted text is normalized (`app/text.py`), chunked by characters (`app/chunking.py`), stored in SQLite (`app/models.py`, `app/repositories.py`), and indexed in Qdrant (`app/indexing.py`, `app/qdrant_store.py`).
 - **Query**: `app/rag.py` embeds the question (`app/embeddings.py`), searches Qdrant (`app/retrieval.py`), validates and wraps hits as untrusted source blocks with request-local IDs (`app/context.py`), and asks the configured LLM provider for a Russian answer with `[стр. N]` citations (`app/answer.py`, `app/llm.py`). Prompt instructions are versioned and separated from evidence where the provider supports separate messages. OpenRouter is selected by default; Ollama can be selected explicitly.
 
 External services sit behind abstract interfaces (`EmbeddingService`, `VectorStore`, `OCRProcessor`, `LLMService`) and are constructed once per process in `app/dependencies.py`.
@@ -49,6 +49,15 @@ ingestion and RAG services and preserves the CLI.
    ```
 
 Re-running `index` on the same file is cheap: pages whose content hash is unchanged are skipped, so OCR is not repeated. A PDF with a usable text layer is extracted directly; scanned pages or pages with less than `MIN_TEXT_LENGTH` characters of native text use OCR. A long but poor-quality or garbled native text layer can pass the current length check and therefore avoid OCR.
+
+To rebuild vectors that are missing or stale in Qdrant, use the chunks already stored in SQLite:
+
+```powershell
+.\venv\Scripts\python.exe main.py reindex
+.\venv\Scripts\python.exe main.py reindex --document-id <document-id>
+```
+
+This does not repeat text extraction, OCR, or chunking, and does not call the LLM. It stops at the first failed document and is safe to run again. Do not run it while a PDF is being uploaded or indexed: vectors of a page that is not saved yet could be removed.
 
 ## Web UI
 
@@ -134,7 +143,7 @@ All operational settings are environment-backed; see `.env.example` for the full
 | `LLM_TOTAL_TIMEOUT`                     | `180.0`                     | Overall request budget in seconds; maximum 300                       |
 | `OLLAMA_URL`                            | `http://localhost:11434`    |                                                                      |
 | `OLLAMA_MODEL`                          | `llama3.2:3b`               |                                                                      |
-| `OPENROUTER_URL`                        | `https://api.openrouter.ai` | Base URL; the adapter uses `/api/v1/chat/completions`                |
+| `OPENROUTER_URL`                        | `https://openrouter.ai`     | Base URL; the adapter uses `/api/v1/chat/completions`                |
 | `OPENROUTER_API_KEY`                    | _(empty)_                   | Required when `LLM_PROVIDER=openrouter`; keep it secret              |
 | `OPENROUTER_MODEL`                      | `gpt-4o-mini`               | Model identifier sent to OpenRouter                                  |
 | `OPENROUTER_CONNECT_TIMEOUT`            | `10.0`                      | Seconds                                                              |
@@ -151,7 +160,7 @@ All operational settings are environment-backed; see `.env.example` for the full
 describe configured provider capabilities. The current answer pipeline requests
 plain text and does not send a response schema.
 
-Changing `EMBEDDING_MODEL` or `EMBEDDING_SIZE` requires a compatible Qdrant collection and re-indexing all documents. `QdrantVectorStore` refuses to start against a collection whose vector size or distance does not match, so the mismatch surfaces at startup rather than at indexing time.
+Changing `EMBEDDING_MODEL` or `EMBEDDING_SIZE` requires a compatible Qdrant collection and re-indexing all documents with `main.py reindex`; when the vector size changes, set a new `QDRANT_COLLECTION` first. `QdrantVectorStore` refuses to start against a collection whose vector size or distance does not match, so the mismatch surfaces at startup rather than at indexing time.
 
 On startup, the application also ensures keyword payload indexes for `document_id` and `page_id`, which are required for filtered retrieval and stale-vector cleanup.
 
@@ -257,7 +266,7 @@ Lint and format:
 
 ## Operational notes
 
-- SQLite and Qdrant are not updated atomically. Ingestion writes the new chunks and vectors first and only removes the previous chunk rows once indexing succeeds; on failure it rolls the session back and restores the previous vectors.
+- SQLite and Qdrant are not updated atomically. Ingestion writes new vectors first, then replaces the page and chunk rows in one short SQLite transaction, and only then removes the previous vectors. A failure before the commit removes the new vectors and leaves the previous data untouched. An interrupted process or an unavailable Qdrant during cleanup can leave stale vectors; `main.py reindex` removes them.
 - `main.py preflight` validates the schema, Qdrant, the selected LLM provider configuration, and Tesseract language data. For Ollama it checks the configured model; for OpenRouter it checks that the API key is configured without sending a live or potentially billable request.
 - OpenRouter requests may incur provider charges. The application never switches providers or models automatically; preflight checks only that a key is configured, not whether it is valid or funded.
 - LLM calls retry only safe connection-establishment failures and HTTP 429 responses, within the attempt and total-time limits. `Retry-After` is honored when valid. Read/write timeouts, connection loss after transmission, other HTTP statuses, and answer-validation failures are not retried; an unknown outcome may mean the provider processed the request.

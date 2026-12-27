@@ -21,7 +21,7 @@ def test_settings_have_expected_defaults(monkeypatch):
     assert config.ollama_url == "http://localhost:11434"
     # default LLM provider and OpenRouter defaults
     assert config.llm_provider == "openrouter"
-    assert config.openrouter_url == "https://api.openrouter.ai"
+    assert config.openrouter_url == "https://openrouter.ai"
     assert config.openrouter_api_key == ""
     assert config.openrouter_model == "gpt-4o-mini"
     assert config.openrouter_connect_timeout == 10.0

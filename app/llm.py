@@ -589,7 +589,7 @@ class OpenRouterLLMService(LLMService):
     def __init__(
         self,
         model: str = "gpt-4o-mini",
-        base_url: str = "https://api.openrouter.ai",
+        base_url: str = "https://openrouter.ai",
         api_key: str | None = None,
         connect_timeout: float = 10.0,
         read_timeout: float = 120.0,

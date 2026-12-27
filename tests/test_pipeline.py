@@ -1,9 +1,12 @@
 from unittest.mock import Mock
 
 import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 
 from app.chunking import TextChunker
-from app.models import Document, DocumentPage, PageStatus
+from app.indexing import ChunkIndexer
+from app.models import Base, Document, DocumentPage, PageStatus
 from app.pdf import PDFPage
 from app.pipeline import DocumentPipeline
 from app.retrieval import Retriever
@@ -180,8 +183,6 @@ def test_process_reports_page_count_before_and_after_each_page(
 
 
 def test_process_page_indexes_chunks_and_makes_them_retrievable(session):
-    from app.indexing import ChunkIndexer
-
     vector_store = FakeVectorStore()
     embedding_service = FakeEmbeddingService()
     pipeline = create_pipeline(
@@ -205,8 +206,6 @@ def test_process_page_indexes_chunks_and_makes_them_retrievable(session):
 
 
 def test_reprocessing_page_replaces_old_database_chunks_and_vectors(session):
-    from app.indexing import ChunkIndexer
-
     vector_store = FakeVectorStore()
     pipeline = create_pipeline(
         session,
@@ -252,16 +251,10 @@ def test_indexing_failure_rolls_back_new_page_and_leaves_no_vectors(session):
         pipeline._process_page(document, create_page(), Mock())
 
     assert get_document_page(session, document) is None
-    assert events == [
-        ("storage", "processing"),
-        ("storage", "completed"),
-        ("storage", "failed"),
-    ]
+    assert events == []
 
 
 def test_reindexing_failure_keeps_previous_chunks_and_vectors(session):
-    from app.indexing import ChunkIndexer
-
     vector_store = FakeVectorStore()
     pipeline = create_pipeline(
         session,
@@ -286,6 +279,90 @@ def test_reindexing_failure_keeps_previous_chunks_and_vectors(session):
     page = get_document_page(session, document)
     assert [chunk.text for chunk in page.chunks] == [original_text]
     assert set(vector_store.items) == original_vector_ids
+
+
+def test_database_failure_removes_new_vectors_and_keeps_previous(session, monkeypatch):
+    vector_store = FakeVectorStore()
+    pipeline = create_pipeline(
+        session,
+        chunk_indexer=ChunkIndexer(FakeEmbeddingService(), vector_store),
+    )
+    document = create_document(session)
+    original_text = "First sufficiently long native text for testing."
+    pipeline._process_page(document, create_page(text=original_text), Mock())
+    original_items = dict(vector_store.items)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(session, "commit", Mock(side_effect=RuntimeError("disk full")))
+        with pytest.raises(RuntimeError, match="disk full"):
+            pipeline._process_page(
+                document,
+                create_page(text="Second sufficiently long native text for testing."),
+                Mock(),
+            )
+
+    page = get_document_page(session, document)
+    assert page.text == original_text
+    assert [chunk.text for chunk in page.chunks] == [original_text]
+    assert vector_store.items == original_items
+
+
+@pytest.mark.parametrize("reprocess", [False, True])
+def test_database_accepts_other_writers_during_indexing(tmp_path, reprocess):
+    engine = create_engine(
+        f"sqlite:///{(tmp_path / 'app.db').as_posix()}",
+        connect_args={"timeout": 0},
+    )
+    Base.metadata.create_all(engine)
+    session_factory = sessionmaker(bind=engine)
+    vector_store = FakeVectorStore()
+    writes = []
+
+    def write_from_another_session():
+        with session_factory() as other:
+            other.add(Document(filename="other.pdf", file_hash=str(len(writes))))
+            other.commit()
+        writes.append(True)
+
+    class WritingEmbeddingService(FakeEmbeddingService):
+        def embed_many(self, texts):
+            write_from_another_session()
+            return super().embed_many(texts)
+
+    original_upsert = vector_store.upsert
+    original_delete = vector_store.delete
+
+    def upsert(**kwargs):
+        write_from_another_session()
+        original_upsert(**kwargs)
+
+    def delete(vector_id):
+        write_from_another_session()
+        original_delete(vector_id)
+
+    vector_store.upsert = upsert
+    vector_store.delete = delete
+
+    try:
+        with session_factory() as session:
+            pipeline = create_pipeline(
+                session,
+                chunk_indexer=ChunkIndexer(WritingEmbeddingService(), vector_store),
+            )
+            document = create_document(session)
+            pipeline._process_page(document, create_page(), Mock())
+            if reprocess:
+                pipeline._process_page(
+                    document,
+                    create_page(text="Changed and sufficiently long native text."),
+                    Mock(),
+                )
+            page = get_document_page(session, document)
+            assert {chunk.id for chunk in page.chunks} == set(vector_store.items)
+    finally:
+        engine.dispose()
+
+    assert len(writes) == (5 if reprocess else 2)
 
 
 def test_process_page_with_ocr(session):
@@ -340,7 +417,10 @@ def test_process_page_reports_ocr_and_sqlite_stage_changes(session):
     ocr_processor.recognize.return_value = "Recognized text with enough content."
 
     class ProgressIndexer:
-        def index_chunks(self, chunks, progress_callback=None):
+        def delete_vectors(self, vector_ids):
+            assert vector_ids == set()
+
+        def index_chunks(self, chunks, progress_callback=None, **kwargs):
             progress_callback("embeddings", "processing")
             progress_callback("embeddings", "completed")
             progress_callback("indexing", "processing")
@@ -361,12 +441,12 @@ def test_process_page_reports_ocr_and_sqlite_stage_changes(session):
     assert events == [
         ("ocr", "processing"),
         ("ocr", "completed"),
-        ("storage", "processing"),
-        ("storage", "completed"),
         ("embeddings", "processing"),
         ("embeddings", "completed"),
         ("indexing", "processing"),
         ("indexing", "completed"),
+        ("storage", "processing"),
+        ("storage", "completed"),
     ]
 
 
@@ -661,3 +741,23 @@ def test_ocr_page_with_different_image_is_reprocessed(session):
 
     # OCR must run again
     assert ocr_processor.recognize.call_count == 2
+
+
+@pytest.mark.parametrize("native_text", [" \n" * 30, "Page 1" + " " * 30])
+def test_whitespace_padded_native_text_falls_back_to_ocr(session, native_text):
+    document = create_document(session)
+    ocr_processor = Mock()
+    ocr_processor.recognize.return_value = "Recognized page text"
+    pipeline = create_pipeline(session, ocr_processor=ocr_processor)
+    reader = Mock()
+    reader.render_page.return_value = b"image"
+
+    pipeline._process_page(
+        document=document,
+        page=create_page(text=native_text),
+        reader=reader,
+    )
+
+    saved_page = get_document_page(session=session, document=document)
+    assert saved_page.status == PageStatus.OCR
+    assert saved_page.text == "Recognized page text"

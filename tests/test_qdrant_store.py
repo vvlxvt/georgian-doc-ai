@@ -321,3 +321,19 @@ def test_delete_by_document_removes_only_matching_vectors():
     )
 
     assert [result["id"] for result in results] == [other_document_id]
+
+
+def test_delete_by_document_keeps_excluded_vectors():
+    store = create_store()
+    kept_id, stale_id, other_id = (str(uuid4()) for _ in range(3))
+    for vector_id, document_id in (
+        (kept_id, "doc-1"),
+        (stale_id, "doc-1"),
+        (other_id, "doc-2"),
+    ):
+        store.upsert(vector_id, [1.0, 0.0, 0.0], {"document_id": document_id})
+
+    store.delete_by_document("doc-1", exclude_ids={kept_id})
+
+    results = store.search([1.0, 0.0, 0.0], limit=10)
+    assert {result["id"] for result in results} == {kept_id, other_id}

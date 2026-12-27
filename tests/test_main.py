@@ -1,8 +1,10 @@
 import sys
+from unittest.mock import Mock
 
 import pytest
 
 import main
+from app.models import Document
 from app.preflight import PreflightError
 
 
@@ -135,3 +137,74 @@ def test_run_preflight_fails_cleanly(monkeypatch, capsys):
 
     assert main.run_preflight() == 1
     assert "Qdrant is unavailable" in capsys.readouterr().out
+
+
+@pytest.fixture
+def reindex_runtime(session, monkeypatch):
+    monkeypatch.setattr(main, "validate_schema", lambda config: None)
+    monkeypatch.setattr(main, "validate_qdrant", lambda config: None)
+    monkeypatch.setattr(main, "SessionLocal", lambda: session)
+    session.add_all(
+        [
+            Document(id="first", filename="first.pdf", file_hash="1"),
+            Document(id="second", filename="second.pdf", file_hash="2"),
+        ]
+    )
+    session.commit()
+    reindexer = Mock()
+    reindexer.reindex.return_value = 3
+    monkeypatch.setattr(main, "create_document_reindexer", lambda session: reindexer)
+    return reindexer
+
+
+@pytest.mark.parametrize(
+    ("document_id", "expected"),
+    [(None, ["first", "second"]), ("second", ["second"])],
+)
+def test_run_reindex_processes_selected_documents(
+    reindex_runtime, capsys, document_id, expected
+):
+    processed = []
+    reindex_runtime.reindex.side_effect = lambda document: (
+        processed.append(document.id) or 3
+    )
+
+    assert main.run_reindex(document_id) == 0
+    assert processed == expected
+    assert "3 vectors" in capsys.readouterr().out
+
+
+def test_run_reindex_reports_unknown_document(reindex_runtime, capsys):
+    assert main.run_reindex("missing") == 1
+    assert "was not found" in capsys.readouterr().out
+    reindex_runtime.reindex.assert_not_called()
+
+
+def test_run_reindex_stops_at_failed_document(reindex_runtime, capsys):
+    reindex_runtime.reindex.side_effect = RuntimeError("Qdrant is unavailable")
+
+    assert main.run_reindex() == 1
+    assert "first.pdf (first): Qdrant is unavailable" in capsys.readouterr().out
+    reindex_runtime.reindex.assert_called_once()
+
+
+def test_run_reindex_stops_when_preflight_fails(monkeypatch, capsys):
+    monkeypatch.setattr(
+        main, "validate_schema", Mock(side_effect=PreflightError("schema is old"))
+    )
+
+    assert main.run_reindex() == 1
+    assert "schema is old" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("arguments", "expected"),
+    [([], None), (["--document-id", "document-1"], "document-1")],
+)
+def test_main_dispatches_reindex(monkeypatch, arguments, expected):
+    run_reindex = Mock(return_value=0)
+    monkeypatch.setattr(sys, "argv", ["main.py", "reindex", *arguments])
+    monkeypatch.setattr(main, "run_reindex", run_reindex)
+
+    assert main.main() == 0
+    run_reindex.assert_called_once_with(expected)

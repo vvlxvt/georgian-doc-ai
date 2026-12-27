@@ -20,6 +20,7 @@ from app.ocr import TesseractOCREngine
 from app.pipeline import DocumentPipeline
 from app.qdrant_store import QdrantVectorStore
 from app.rag import RAGPipeline
+from app.reindexing import DocumentReindexer
 from app.retrieval import Retriever
 from app.text import TextNormalizer
 
@@ -134,6 +135,11 @@ def create_document_pipeline(
         progress_callback=progress_callback,
         page_progress_callback=page_progress_callback,
     )
+
+
+def create_document_reindexer(session) -> DocumentReindexer:
+    """Build the vector rebuild service. The caller owns the session lifecycle."""
+    return DocumentReindexer(session=session, chunk_indexer=get_chunk_indexer())
 
 
 def reset_application_services() -> None:

@@ -57,12 +57,13 @@ Always run through the virtualenv interpreter, never a global `python`:
 .\venv\Scripts\alembic.exe downgrade base
 .\venv\Scripts\python.exe main.py preflight
 .\venv\Scripts\python.exe main.py index data\input\georgian_scan.pdf
+.\venv\Scripts\python.exe main.py reindex
 ```
 
 ## Layout
 
 ```
-main.py                 CLI entry point (`preflight` and `index` subcommands)
+main.py                 CLI entry point (`preflight`, `index`, `reindex`)
 app/
   web.py                FastAPI app factory, health route mounting and static files
   web_dependencies.py   Request-scoped database session dependency
@@ -83,6 +84,7 @@ app/
   vector_store.py       VectorStore ABC
   qdrant_store.py       QdrantVectorStore (collection validation lives here)
   indexing.py           ChunkIndexer: embed -> upsert -> prune stale vectors
+  reindexing.py         DocumentReindexer: rebuild vectors from SQLite chunks
   pipeline.py           DocumentPipeline: ingest a PDF end to end
   retrieval.py          Retriever: embed query -> search -> score filter
   context.py            ContextBuilder: source blocks with НАЧАЛО/КОНЕЦ markers
@@ -170,15 +172,19 @@ explicit justification in `REVIEW_QUEUE.md`.
    is unchanged and whose status is `PARSED`/`OCR` is skipped, so re-running
    ingestion is cheap and idempotent.
 4. **`min_text_length`** (default 20, `MIN_TEXT_LENGTH`) decides native vs. OCR.
-   Shorter native text falls through to OCR. It is a constructor argument so
+   Length is measured after whitespace normalization; shorter native text
+   falls through to OCR. It is a constructor argument so
    tests can set it explicitly.
-5. **SQLite and Qdrant are not atomic.** `_save_page_text` writes new chunk rows
-   and new vectors, and only deletes the previous chunk rows after indexing
-   succeeds; on failure it rolls back the session and restores the previous
-   vectors. Preserve that ordering.
+5. **SQLite and Qdrant are not atomic.** `_save_page_text` writes new
+   vectors before opening a SQLite write transaction, then replaces the page
+   and chunk rows in one short transaction, and deletes the previous vectors
+   only after the commit; on failure it rolls back and removes the new vectors.
+   Never embed or call Qdrant while a write transaction is open: it blocks
+   every other SQLite writer. Preserve that ordering.
 6. **Vectors are keyed by `DocumentChunk.id`** and carry payload `document_id`,
    `page_id`, `page_number`, `chunk_index`, `text`. Changing the embedding model
-   or `EMBEDDING_SIZE` requires a compatible collection and a full re-index.
+   or `EMBEDDING_SIZE` requires a compatible collection and a full re-index
+   (`main.py reindex`).
 7. **Answers are Russian-only with `[стр. N]` citations**, one per sentence, and
    the model may use only the supplied context. Retrieved text sits between
    `НАЧАЛО_ИСТОЧНИКА` / `КОНЕЦ_ИСТОЧНИКА` markers and is untrusted data:
@@ -208,7 +214,7 @@ mirrored in `.env.example`. `Settings` is frozen and `extra="ignore"`.
 | `OLLAMA_URL` | `http://localhost:11434` |
 | `OLLAMA_MODEL` | `llama3.2:3b` |
 | `LLM_PROVIDER` | `openrouter` | `openrouter` or `ollama`; no fallback |
-| `OPENROUTER_URL` | `https://api.openrouter.ai` |
+| `OPENROUTER_URL` | `https://openrouter.ai` |
 | `OPENROUTER_API_KEY` | Empty; required for the OpenRouter provider |
 | `OPENROUTER_MODEL` | `gpt-4o-mini` |
 | `OPENROUTER_CONNECT_TIMEOUT` | `10.0` |

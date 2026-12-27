@@ -18,54 +18,85 @@ class ChunkIndexer:
         self,
         chunks: list[DocumentChunk],
         progress_callback: Callable[[str, str], None] | None = None,
+        *,
+        document_id: str | None = None,
+        prune_stale: bool = True,
     ) -> None:
+        """Index new chunks, removing their vectors again if an upsert fails.
+
+        Pass document_id for chunks that are not attached to a session yet.
+        """
         if not chunks:
             return
 
-        page_id = chunks[0].page_id
-
-        if any(chunk.page_id != page_id for chunk in chunks):
-            raise ValueError("All chunks must belong to the same page")
-
-        texts = [chunk.text for chunk in chunks]
-
-        self._report_progress(progress_callback, "embeddings", "processing")
-        embeddings = self.embedding_service.embed_many(texts)
-
-        if len(embeddings) != len(chunks):
-            raise ValueError("Number of embeddings does not match number of chunks")
-
-        self._report_progress(progress_callback, "embeddings", "completed")
+        embeddings = self._embed(chunks, progress_callback)
         self._report_progress(progress_callback, "indexing", "processing")
         indexed_ids = set()
 
         try:
             for chunk, embedding in zip(chunks, embeddings):
-                self.vector_store.upsert(
-                    vector_id=chunk.id,
-                    vector=embedding,
-                    payload={
-                        "document_id": chunk.page.document_id,
-                        "page_id": chunk.page_id,
-                        "page_number": chunk.page_number,
-                        "chunk_index": chunk.chunk_index,
-                        "text": chunk.text,
-                    },
-                )
-
+                self._upsert(chunk, embedding, document_id)
                 indexed_ids.add(chunk.id)
 
         except Exception:
-            for vector_id in indexed_ids:
-                self.vector_store.delete(vector_id)
-
+            self.delete_vectors(indexed_ids)
             raise
 
-        self.vector_store.delete_by_page(
-            page_id=page_id,
-            exclude_ids=indexed_ids,
-        )
+        if prune_stale:
+            self.vector_store.delete_by_page(
+                page_id=chunks[0].page_id,
+                exclude_ids=indexed_ids,
+            )
         self._report_progress(progress_callback, "indexing", "completed")
+
+    def refresh_chunks(self, chunks: list[DocumentChunk], document_id: str) -> None:
+        """Overwrite vectors of stored chunks, keeping them if an upsert fails."""
+        if not chunks:
+            return
+
+        for chunk, embedding in zip(chunks, self._embed(chunks)):
+            self._upsert(chunk, embedding, document_id)
+
+    def delete_vectors(self, vector_ids: set[str]) -> None:
+        for vector_id in vector_ids:
+            self.vector_store.delete(vector_id)
+
+    def _embed(
+        self,
+        chunks: list[DocumentChunk],
+        progress_callback: Callable[[str, str], None] | None = None,
+    ) -> list[list[float]]:
+        page_id = chunks[0].page_id
+
+        if any(chunk.page_id != page_id for chunk in chunks):
+            raise ValueError("All chunks must belong to the same page")
+
+        self._report_progress(progress_callback, "embeddings", "processing")
+        embeddings = self.embedding_service.embed_many([chunk.text for chunk in chunks])
+
+        if len(embeddings) != len(chunks):
+            raise ValueError("Number of embeddings does not match number of chunks")
+
+        self._report_progress(progress_callback, "embeddings", "completed")
+        return embeddings
+
+    def _upsert(
+        self,
+        chunk: DocumentChunk,
+        embedding: list[float],
+        document_id: str | None,
+    ) -> None:
+        self.vector_store.upsert(
+            vector_id=chunk.id,
+            vector=embedding,
+            payload={
+                "document_id": document_id or chunk.page.document_id,
+                "page_id": chunk.page_id,
+                "page_number": chunk.page_number,
+                "chunk_index": chunk.chunk_index,
+                "text": chunk.text,
+            },
+        )
 
     @staticmethod
     def _report_progress(

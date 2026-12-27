@@ -147,38 +147,27 @@ class QdrantVectorStore(VectorStore):
         page_id: str,
         exclude_ids: set[str] | None = None,
     ) -> None:
-        exclude_ids = exclude_ids or set()
+        self._delete_matching("page_id", page_id, exclude_ids)
 
+    def delete_by_document(
+        self,
+        document_id: str,
+        exclude_ids: set[str] | None = None,
+    ) -> None:
+        self._delete_matching("document_id", document_id, exclude_ids)
+
+    def _delete_matching(
+        self,
+        key: str,
+        value: str,
+        exclude_ids: set[str] | None,
+    ) -> None:
         self.client.delete(
             collection_name=self.collection_name,
             points_selector=Filter(
-                must=[
-                    FieldCondition(
-                        key="page_id",
-                        match=MatchValue(value=page_id),
-                    ),
-                ],
+                must=[FieldCondition(key=key, match=MatchValue(value=value))],
                 must_not=(
-                    [
-                        HasIdCondition(
-                            has_id=list(exclude_ids),
-                        ),
-                    ]
-                    if exclude_ids
-                    else None
+                    [HasIdCondition(has_id=list(exclude_ids))] if exclude_ids else None
                 ),
-            ),
-        )
-
-    def delete_by_document(self, document_id: str) -> None:
-        self.client.delete(
-            collection_name=self.collection_name,
-            points_selector=Filter(
-                must=[
-                    FieldCondition(
-                        key="document_id",
-                        match=MatchValue(value=document_id),
-                    ),
-                ],
             ),
         )

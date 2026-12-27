@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     llm_provider: Literal["openrouter", "ollama"] = "openrouter"
 
     # OpenRouter (optional; used when llm_provider == 'openrouter')
-    openrouter_url: str = "https://api.openrouter.ai"
+    openrouter_url: str = "https://openrouter.ai"
     openrouter_api_key: str = ""
     openrouter_model: str = "gpt-4o-mini"  # default example model
     openrouter_connect_timeout: float = Field(default=10.0, gt=0)

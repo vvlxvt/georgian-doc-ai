@@ -1,8 +1,8 @@
 # Review Queue
 
 ## Status
-- Total: 9
-- Completed: 9
+- Total: 11
+- Completed: 11
 - Current: none
 - Blocked: 0
 
@@ -108,3 +108,21 @@ Fixed alongside this item: `PDFPage` required a `_doc_path` argument that `PDFRe
 **Files:** `app/config.py`, `app/dependencies.py`, `app/preflight.py`, Qdrant configuration/preflight tests, `.env.example`, and `README.md`.
 
 **Verification:** Configuration tests assert the environment overrides; dependency and preflight tests assert that the remote URL and API key reach the Qdrant client.
+
+### 10. [x] Correct citation parsing, the OCR threshold, and the OpenRouter URL
+**Review:** Valid answers were rejected because every period ended a sentence (decimals, dates, `ст. 5`, numbered lists) and grouped citations were not recognized. Whitespace-only native text passed the raw-length threshold and the page was silently dropped. The default OpenRouter host did not resolve.
+
+**Changes:** Detect sentence boundaries with Russian abbreviations, dates, decimals, and list markers in mind; accept `[стр. 1, 2]` and `[стр. 1-2]` when every cited page was retrieved. Measure `min_text_length` after whitespace normalization, justifying the clarification of domain rule 4. Default `OPENROUTER_URL` to `https://openrouter.ai`.
+
+**Limitations:** Sentence detection is heuristic: an uncited sentence ending in an ambiguous abbreviation can be merged with the next one. The one-citation-per-sentence rule is otherwise unchanged.
+
+**Files:** `app/answer.py`, `app/pipeline.py`, `app/config.py`, `app/llm.py`, matching tests, `.env.example`, and documentation.
+
+### 11. [x] Shorten SQLite write locks and add vector re-indexing
+**Review:** Ingestion flushed page and chunk rows before embedding and Qdrant calls, so other writers failed with `database is locked`. Missing vectors could not be rebuilt because re-running `index` skips processed pages.
+
+**Changes:** Change domain rule 5: write new vectors first, replace SQLite rows in one short transaction, and delete previous vectors after the commit. Previous vectors are no longer touched before the commit, so they do not need restoring. Add `main.py reindex [--document-id ID]`, which rebuilds vectors from stored chunks and prunes orphans of each document.
+
+**Limitations:** Old and new vectors of a page coexist briefly. A failure while deleting previous vectors leaves them stale until `reindex` runs. `reindex` must not run concurrently with ingestion and does not re-chunk text.
+
+**Files:** `app/pipeline.py`, `app/indexing.py`, `app/reindexing.py`, vector stores, `app/dependencies.py`, `main.py`, `app/templates/index.html` (stage order), matching tests, and documentation.

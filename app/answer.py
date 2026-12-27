@@ -28,9 +28,79 @@ _SYSTEM_PROMPT = """Ты отвечаешь на вопрос о докумен�
 «В предоставленных документах недостаточно информации для ответа.»"""
 
 _PAGE_CITATION_PATTERN = re.compile(
-    r"\[\s*стр\.?\s*(\d+)\s*\]",
+    r"\[\s*стр\.?\s*" r"(\d+(?:\s*(?:[,;–—-]|и)\s*(?:стр\.?\s*)?\d+)*)" r"\s*\]",
     re.IGNORECASE,
 )
+_PAGE_RANGE_PATTERN = re.compile(r"(\d+)(?:\s*[–—-]\s*(?:стр\.?\s*)?(\d+))?")
+_SENTENCE_END_PATTERN = re.compile(r"[.!?…]+[\"»”)]*")
+_LIST_MARKER_PATTERN = re.compile(r"(?:^|\n)[ \t]*\d+$")
+_TRAILING_WORD_PATTERN = re.compile(r"[^\W\d_]+$")
+_YEAR_PATTERN = re.compile(r"\d\s*гг?$")
+_CLOSING_ABBREVIATION_PATTERN = re.compile(r"\bт\.\s*[дп]$")
+# Abbreviations normally followed by a number or a proper name.
+_LEADING_ABBREVIATIONS = frozenset(
+    "ст п пп ч гл абз разд табл рис прим см г гор ул пр просп д корп кв оф "
+    "им проф акад тов гр обл р".split()
+)
+# Abbreviations that may also end a sentence before a capitalized word.
+_NUMERIC_ABBREVIATIONS = _LEADING_ABBREVIATIONS | frozenset(
+    "гг руб коп тыс млн млрд стр тел".split()
+)
+
+
+def _cited_page_ranges(text: str) -> list[tuple[int, int]]:
+    return [
+        (int(match.group(1)), int(match.group(2) or match.group(1)))
+        for citation in _PAGE_CITATION_PATTERN.finditer(text)
+        for match in _PAGE_RANGE_PATTERN.finditer(citation.group(1))
+    ]
+
+
+def _is_available_range(start: int, end: int, available_pages: set[int]) -> bool:
+    # The size check avoids expanding an arbitrarily large model-supplied range.
+    return 0 <= end - start < len(available_pages) and all(
+        page in available_pages for page in range(start, end + 1)
+    )
+
+
+def _is_sentence_boundary(text: str, match: re.Match[str]) -> bool:
+    before = text[: match.start()]
+    after = text[match.end() :]
+    following = after.lstrip().lstrip('"«“(')
+    if not following:
+        return True
+
+    next_character = following[0]
+    if re.match(r"[a-zа-яё.,;:!?…]", next_character):
+        return False
+    if match.group() != ".":
+        return True
+    if next_character.isdigit() and after[0].isdigit():
+        return False
+    if _LIST_MARKER_PATTERN.search(before):
+        return False
+
+    word_match = _TRAILING_WORD_PATTERN.search(before)
+    if word_match is None:
+        return True
+    word = word_match.group()
+    if next_character.isdigit():
+        return word.lower() not in _NUMERIC_ABBREVIATIONS
+    if _YEAR_PATTERN.search(before) or _CLOSING_ABBREVIATION_PATTERN.search(before):
+        return True
+    is_initial = len(word) == 1 and word.isupper()
+    return not is_initial and word.lower() not in _LEADING_ABBREVIATIONS
+
+
+def _sentence_spans(text: str) -> list[tuple[int, int]]:
+    """Locate sentences, keeping dates, decimals, and abbreviations intact."""
+    ends = [
+        match.end()
+        for match in _SENTENCE_END_PATTERN.finditer(text)
+        if _is_sentence_boundary(text, match)
+    ]
+    spans = zip([0, *ends], [*ends, len(text)])
+    return [(start, end) for start, end in spans if re.search(r"\w", text[start:end])]
 
 
 class AnswerResult(str):
@@ -157,8 +227,10 @@ class AnswerGenerator:
             )
 
         available_pages = {source.page_number for source in sources}
-        cited_pages = {int(citation.group(1)) for citation in citations}
-        if not cited_pages.issubset(available_pages):
+        if not all(
+            _is_available_range(start, end, available_pages)
+            for start, end in _cited_page_ranges(text)
+        ):
             raise cls._response_error(
                 response,
                 LLMErrorCategory.VALIDATION,
@@ -166,11 +238,7 @@ class AnswerGenerator:
             )
 
         text_without_citations = _PAGE_CITATION_PATTERN.sub("", text)
-        sentence_spans = [
-            match.span()
-            for match in re.finditer(r"[^.!?…]+[.!?…]*", text_without_citations)
-            if match.group().strip()
-        ]
+        sentence_spans = _sentence_spans(text_without_citations)
         citation_offsets = [
             len(_PAGE_CITATION_PATTERN.sub("", text[: citation.start()]).rstrip())
             for citation in citations

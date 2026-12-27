@@ -240,3 +240,56 @@ def test_generate_with_sources_uncited_sentence_raises() -> None:
 
     with pytest.raises(LLMError, match="cite every answer sentence"):
         generator.generate_with_sources("Вопрос", make_context(make_source(1)))
+
+
+@pytest.mark.parametrize(
+    "response_text",
+    [
+        "Площадь составляет 12.5 кв. м [стр. 1].",
+        "Срок до 01.02.2024 [стр. 1].",
+        "Согласно ст. 5 закона, срок 3 дня [стр. 1].",
+        "Договор заключён в г. Тбилиси [стр. 1].",
+        "Договор подписал И. И. Иванов [стр. 1].",
+        "Договор подписан в 2020 г. [стр. 1]. Срок составляет год [стр. 2].",
+        "Факт подтверждён [стр. 1, 2].",
+        "Факт подтверждён [стр. 1 и стр. 2].",
+        "Факт подтверждён [стр. 1-2].",
+        "Есть два условия:\n1. Оплата [стр. 1].\n2. Подпись [стр. 2].",
+    ],
+)
+def test_answer_generator_accepts_cited_legal_text(response_text: str) -> None:
+    generator = AnswerGenerator(FakeLLM(response_text))
+
+    answer = generator.generate("Вопрос", make_context(make_source(1), make_source(2)))
+
+    assert answer == response_text
+
+
+@pytest.mark.parametrize(
+    "response_text",
+    [
+        "Договор подписан в 2020 г. Срок составляет год [стр. 1].",
+        "Нужны паспорт, справка и т. д. Срок составляет год [стр. 1].",
+        "Штраф 5.5 лари. Срок составляет год [стр. 1].",
+        "Срок три дня. 5 лари составляет штраф [стр. 1].",
+        "1. Оплата.\n2. Подпись [стр. 1].",
+        "Он ответил «да.» Срок составляет год [стр. 1].",
+        "Факт.Срок составляет год [стр. 1].",
+    ],
+)
+def test_answer_generator_rejects_uncited_legal_sentence(response_text: str) -> None:
+    generator = AnswerGenerator(FakeLLM(response_text))
+
+    with pytest.raises(LLMError, match="cite every answer sentence"):
+        generator.generate("Вопрос", make_context(make_source(1)))
+
+
+@pytest.mark.parametrize(
+    "citation",
+    ["[стр. 1, 3]", "[стр. 1-3]", "[стр. 2-1]", "[стр. 1-999999999999]"],
+)
+def test_answer_generator_rejects_group_with_unretrieved_page(citation: str) -> None:
+    generator = AnswerGenerator(FakeLLM(f"Факт подтверждён {citation}."))
+
+    with pytest.raises(LLMError, match="outside the retrieved sources"):
+        generator.generate("Вопрос", make_context(make_source(1), make_source(2)))
