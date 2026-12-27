@@ -184,7 +184,8 @@ one-shot search across the entire library.
    start a chat, or create one from the Chats page. Its search scope is limited
    to those documents.
 2. **Send a message:** Open the chat, type your question in Russian,
-   and submit. The answer includes `[стр. N]` citations backed by the
+   and submit. An animated indicator with elapsed time is shown until the answer
+   is ready. The answer includes `[стр. N]` citations backed by the
    retrieved chunks. The question and answer are saved together only after an
    answer is produced; a failed LLM request does not add an unanswered question
    to chat history and keeps the question in the composer. A successful send

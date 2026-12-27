@@ -7,17 +7,68 @@ document.querySelectorAll("[data-dismissible-tip]").forEach((tip) => {
 
 const chatScrollStorageKey = "chat-scroll-after-send";
 const submittedChatPath = sessionStorage.getItem(chatScrollStorageKey);
+const chatComposer = document.querySelector("form.chat-composer");
+// A failed request renders the chat at the form's URL, so use the chat's own URL.
+const currentChatPath = chatComposer?.dataset.chatUrl
+  ? new URL(chatComposer.dataset.chatUrl, window.location.href).pathname
+  : window.location.pathname;
+const slowAnswerSeconds = 30;
 
 if (submittedChatPath) {
   sessionStorage.removeItem(chatScrollStorageKey);
-  if (submittedChatPath === window.location.pathname) {
+  if (submittedChatPath === currentChatPath) {
     requestAnimationFrame(() => {
-      document
-        .querySelector(".message-list")
-        ?.lastElementChild?.scrollIntoView({ block: "end" });
+      const target =
+        document.querySelector(".chat-main .alert") ||
+        document.querySelector(".message-list")?.lastElementChild;
+      target?.scrollIntoView({ block: "end" });
     });
   }
 }
+
+// The back button can restore a page frozen in its pending state.
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted && chatComposer?.getAttribute("aria-busy") === "true") {
+    window.location.replace(chatComposer.dataset.chatUrl);
+  }
+});
+
+const createPendingAnswer = (message) => {
+  const card = document.createElement("li");
+  card.className = "message-card message-assistant message-pending";
+  // The form's live region already announces the pending state.
+  card.setAttribute("aria-hidden", "true");
+
+  const dots = document.createElement("span");
+  dots.className = "typing-dots";
+  for (let index = 0; index < 3; index += 1) {
+    dots.append(document.createElement("span"));
+  }
+
+  const label = document.createElement("span");
+  label.textContent = message;
+
+  const elapsed = document.createElement("span");
+  elapsed.className = "message-time";
+
+  const startedAt = Date.now();
+  const updateElapsed = () => {
+    const seconds = Math.floor((Date.now() - startedAt) / 1000);
+    elapsed.textContent =
+      seconds < 60
+        ? `${seconds} с`
+        : `${Math.floor(seconds / 60)} мин ${seconds % 60} с`;
+    if (seconds >= slowAnswerSeconds) {
+      label.textContent =
+        "Ответ ещё готовится. Это может занять несколько минут, не закрывайте страницу.";
+    }
+  };
+  updateElapsed();
+  window.setInterval(updateElapsed, 1000);
+
+  card.append(dots, label, elapsed);
+  return card;
+};
 
 document.querySelectorAll(".chat-sidebar-delete-form").forEach((form) => {
   form.addEventListener("submit", (event) => {
@@ -386,7 +437,7 @@ document
           return;
         }
 
-        sessionStorage.setItem(chatScrollStorageKey, window.location.pathname);
+        sessionStorage.setItem(chatScrollStorageKey, currentChatPath);
 
         const submittedContent = document.createElement("input");
         submittedContent.type = "hidden";
@@ -425,11 +476,11 @@ document
 
         messageHeader.append(messageRole, messageTime);
         messageCard.append(messageHeader, messageText, editButton);
-        messageList.append(messageCard);
+        const pendingAnswer = createPendingAnswer(pendingMessage);
+        messageList.append(messageCard, pendingAnswer);
         messageInput.value = "";
-        messageInput.placeholder = pendingMessage;
         messageInput.dispatchEvent(new Event("input", { bubbles: true }));
-        messageList.scrollTop = messageList.scrollHeight;
+        pendingAnswer.scrollIntoView({ block: "end" });
       }
     });
   });

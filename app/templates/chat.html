@@ -70,13 +70,13 @@
       class="chat-composer"
       action="{{ url_for('send_message', chat_id=chat.id) }}"
       method="post"
-      data-pending-label="..."
+      data-chat-url="{{ url_for('chat_view', chat_id=chat.id) }}"
     >
       <label class="visually-hidden" for="content">Ваш вопрос</label>
       <textarea
         id="content"
         name="content"
-        data-pending-message="Формируем ответ по выбранным документам..."
+        data-pending-message="Ищу ответ в выбранных документах"
         placeholder="Напишите вопрос..."
         maxlength="{{ max_question_chars }}"
         required
