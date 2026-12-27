@@ -4,16 +4,20 @@
 {% block meta_description %}Загрузите грузинский или английский PDF для извлечения текста и поиска по документу.{% endblock %}
 
 {% block content %}
+  <section class="page-heading" aria-labelledby="page-title">
+    <p class="eyebrow">Загрузка</p>
+    <h1 id="page-title">Загрузить документ</h1>
+    <p class="page-description">
+      Добавьте PDF на грузинском или английском языке.
+    </p>
+  </section>
+
   <section
     class="upload-intro-tip"
-    aria-labelledby="page-title"
+    aria-label="Подсказка по загрузке"
     data-dismissible-tip
   >
     <div>
-      <h1 id="page-title">Загрузить документ</h1>
-      <p>
-        Добавьте PDF на грузинском или английском языке.
-      </p>
       <p>
         Поддерживаются файлы размером до {{ max_upload_mib }} МБ.
       </p>

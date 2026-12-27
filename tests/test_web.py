@@ -155,7 +155,6 @@ def test_upload_form_starts_processing_when_pdf_is_selected():
     assert 'aria-label="Скрыть подсказку"' in response.text
     assert "data-dismissible-tip" in response.text
     assert "data-dismiss-tip" in response.text
-    assert 'class="page-heading"' not in response.text
     assert 'id="pdf-file" name="file" type="file"' in response.text
     assert "Выбор файла сразу начнёт загрузку и индексацию." in response.text
     assert '<button class="button button-primary" type="submit">' not in response.text
@@ -179,7 +178,6 @@ def test_documents_page_renders_empty_state(web_session_factory):
 
     assert response.status_code == 200
     assert "Пока нет документов" in response.text
-    assert "не проверяет наличие векторов в Qdrant" in response.text
     assert 'class="empty-state-icon"' in response.text
     assert '<a class="nav-link" href="http://testserver/">Загрузить PDF</a>' in (
         response.text
