@@ -1,3 +1,7 @@
+from unittest.mock import Mock
+
+import pytest
+
 import app.dependencies as dependencies
 
 
@@ -206,3 +210,24 @@ def test_qdrant_client_uses_configured_remote_credentials(monkeypatch):
     }
 
     dependencies.reset_application_services()
+
+
+@pytest.mark.parametrize(("configured", "expected"), [(0.5, 0.5), (0, None)])
+def test_rag_pipeline_uses_configured_score_threshold(
+    monkeypatch, configured, expected
+):
+    from app.config import Settings
+
+    for name in ("get_embedding_service", "get_vector_store", "get_llm_service"):
+        fake_factory = Mock()
+        monkeypatch.setattr(dependencies, name, fake_factory)
+    monkeypatch.setattr(
+        dependencies,
+        "settings",
+        Settings(retrieval_score_threshold=configured, _env_file=None),
+    )
+    dependencies.create_rag_pipeline.cache_clear()
+
+    assert dependencies.create_rag_pipeline().score_threshold == expected
+
+    dependencies.create_rag_pipeline.cache_clear()

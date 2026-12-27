@@ -230,6 +230,7 @@ mirrored in `.env.example`. `Settings` is frozen and `extra="ignore"`.
 | `CHUNK_MAX_LENGTH` | `1000` | Characters, not tokens |
 | `CHUNK_OVERLAP` | `100` | Words of overlap |
 | `MIN_TEXT_LENGTH` | `20` | Below this a page goes to OCR |
+| `RETRIEVAL_SCORE_THRESHOLD` | `0.35` | Cosine similarity, calibrated for bge-m3; `0` disables |
 
 `.env.example` must list every field; `tests/test_config.py` asserts the two
 stay in sync. `create_document_pipeline()` in `app/dependencies.py` is the only

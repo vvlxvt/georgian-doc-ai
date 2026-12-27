@@ -11,6 +11,8 @@ from app.repositories import ChatRepository
 
 CHAT_MAX_HISTORY_TURNS = 5
 CHAT_MAX_HISTORY_CHARS = 6000
+FOLLOW_UP_MAX_QUESTIONS = 2
+FOLLOW_UP_MAX_QUESTION_CHARS = 500
 
 
 def _build_conversation_history(
@@ -43,6 +45,22 @@ def _build_conversation_history(
         remaining_chars -= len(content)
 
     return list(reversed(history))
+
+
+def _build_follow_up_query(
+    history: list[ConversationMessage],
+    question: str,
+) -> str | None:
+    """Combine recent user questions with the current one.
+
+    Answers are left out: they are long and would dominate the embedding.
+    """
+    previous = [
+        message.content[:FOLLOW_UP_MAX_QUESTION_CHARS]
+        for message in history
+        if message.role == "user"
+    ][-FOLLOW_UP_MAX_QUESTIONS:]
+    return "\n".join([*previous, question]) if previous else None
 
 
 def load_source_references(sources_json: str | None) -> tuple[SourceReference, ...]:
@@ -123,20 +141,11 @@ class ChatService:
         )
         conversation_history = _build_conversation_history(recent_messages)
 
-        history_query = "\n".join(
-            f"{'Предыдущий вопрос' if message.role == 'user' else 'Предыдущий ответ'}: "
-            f"{message.content}"
-            for message in conversation_history
-        )
-        retrieval_query = (
-            f"{history_query}\nТекущий вопрос: {content}" if history_query else content
-        )
-
         try:
             answer_result: ChatAnswerResult = self.rag_pipeline.answer_with_sources(
                 question=content,
                 document_ids=document_ids,
-                retrieval_query=retrieval_query,
+                follow_up_query=_build_follow_up_query(conversation_history, content),
                 conversation_history=conversation_history,
             )
         except Exception as exc:

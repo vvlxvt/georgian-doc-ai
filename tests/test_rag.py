@@ -2,6 +2,7 @@ import httpx
 
 from app.answer import (
     ANSWER_PROMPT_VERSION,
+    INSUFFICIENT_INFORMATION_ANSWER,
     AnswerGenerator,
     ChatAnswerResult,
     ConversationMessage,
@@ -17,7 +18,7 @@ from app.llm import (
     OpenRouterLLMService,
 )
 from app.rag import RAGPipeline
-from app.retrieval import Retriever
+from app.retrieval import Retriever, SearchResult
 
 
 class FakeEmbeddingService(EmbeddingService):
@@ -208,7 +209,7 @@ def test_rag_pipeline_uses_history_for_retrieval_and_answer():
         context_builder=ContextBuilder(),
         answer_generator=AnswerGenerator(llm),
     )
-    retrieval_query = "Предыдущий вопрос: срок договора\nТекущий вопрос: А у второго?"
+    follow_up_query = "Каков срок первого договора?\nА у второго?"
     history = [
         ConversationMessage(role="user", content="Каков срок первого договора?"),
         ConversationMessage(role="assistant", content="Один год. [стр. 1]"),
@@ -216,11 +217,91 @@ def test_rag_pipeline_uses_history_for_retrieval_and_answer():
 
     pipeline.answer_with_sources(
         question="А у второго?",
-        retrieval_query=retrieval_query,
+        follow_up_query=follow_up_query,
         conversation_history=history,
         document_ids=["doc-1"],
     )
 
-    assert embedding_service.embedded_texts == [retrieval_query]
+    assert embedding_service.embedded_texts == ["А у второго?", follow_up_query]
     assert "Текущий вопрос:\nА у второго?" in llm.requests[0].prompt
     assert "Каков срок первого договора?" in llm.requests[0].prompt
+
+
+class RankedRetriever:
+    def __init__(self, rankings):
+        self.rankings = rankings
+        self.thresholds = []
+
+    def search(self, query, limit, score_threshold, **kwargs):
+        self.thresholds.append(score_threshold)
+        return [
+            SearchResult(
+                id=chunk_id,
+                score=0.9,
+                payload={"document_id": "doc-1", "page_number": 3, "text": chunk_id},
+            )
+            for chunk_id in self.rankings[query][:limit]
+        ]
+
+
+def create_ranked_pipeline(rankings, **kwargs):
+    llm = FakeLLMService()
+    pipeline = RAGPipeline(
+        retriever=RankedRetriever(rankings),
+        context_builder=ContextBuilder(),
+        answer_generator=AnswerGenerator(llm),
+        **kwargs,
+    )
+    return pipeline, llm
+
+
+def test_follow_up_results_do_not_displace_matches_for_the_question():
+    pipeline, _ = create_ranked_pipeline(
+        {
+            "new topic": ["new-1", "shared", "new-2", "new-3", "new-4"],
+            "old topic": ["old-1", "shared", "old-2", "old-3", "old-4"],
+        }
+    )
+
+    result = pipeline.answer_with_sources("new topic", follow_up_query="old topic")
+
+    assert [source.chunk_id for source in result.sources] == [
+        "new-1",
+        "old-1",
+        "shared",
+        "new-2",
+        "old-2",
+    ]
+
+
+def test_follow_up_results_are_used_when_the_question_has_no_matches():
+    pipeline, _ = create_ranked_pipeline({"short": [], "context": ["chunk"]})
+
+    result = pipeline.answer_with_sources("short", follow_up_query="context")
+
+    assert [source.chunk_id for source in result.sources] == ["chunk"]
+
+
+def test_pipeline_applies_configured_threshold_unless_overridden():
+    pipeline, _ = create_ranked_pipeline({"q": ["chunk"]}, score_threshold=0.35)
+
+    pipeline.answer("q")
+    pipeline.answer_with_sources("q", follow_up_query="q")
+    pipeline.answer("q", score_threshold=0.8)
+
+    assert pipeline.retriever.thresholds == [0.35, 0.35, 0.35, 0.8]
+
+
+def test_irrelevant_results_return_insufficient_answer_without_llm_call():
+    llm = FakeLLMService()
+    pipeline = RAGPipeline(
+        retriever=Retriever(FakeEmbeddingService(), FakeVectorStore()),
+        context_builder=ContextBuilder(),
+        answer_generator=AnswerGenerator(llm),
+        score_threshold=0.95,
+    )
+
+    result = pipeline.answer_with_sources("Какая столица Австралии?")
+
+    assert result.answer == INSUFFICIENT_INFORMATION_ANSWER
+    assert llm.requests == []

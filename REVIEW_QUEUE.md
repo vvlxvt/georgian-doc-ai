@@ -1,8 +1,8 @@
 # Review Queue
 
 ## Status
-- Total: 12
-- Completed: 12
+- Total: 13
+- Completed: 13
 - Current: none
 - Blocked: 0
 
@@ -135,3 +135,14 @@ Fixed alongside this item: `PDFPage` required a `_doc_path` argument that `PDFRe
 **Limitations:** A plain `[стр. N]` is still accepted for several documents; every retrieved document containing that page is then listed. Numbers can change for new answers after a document is deleted; stored answers keep their numbers. Reloading an error page can still resend the question after browser confirmation.
 
 **Files:** `app/citations.py`, `app/answer.py`, `app/context.py`, `app/rag.py`, `app/chat.py`, `app/web_routes.py`, `app/templates/chat.html`, `app/static/css/layout.css`, matching tests, and documentation. No migration is needed.
+
+### 13. [x] Limit history influence on retrieval and add a relevance threshold
+**Review:** Up to 6,000 characters of history were embedded together with the question, so earlier topics dominated retrieval. No score threshold was configured, so irrelevant chunks always reached the LLM.
+
+**Changes:** Search the current question on its own and, separately, with the last two user questions (500 characters each, no answers), then interleave both rankings within the same limit. Add `RETRIEVAL_SCORE_THRESHOLD`, default `0.35`; `0` disables it.
+
+**Calibration:** `BAAI/bge-m3`, 68 chunks sampled from four local Georgian, Russian, and English documents. Best chunk score per question: on-topic 0.44-0.66, off-topic 0.24-0.38 with one 0.44 outlier, "summarize the document" 0.34-0.36. A threshold of 0.40 would block summaries.
+
+**Limitations:** Small sample. The threshold filters most, not all, off-topic questions, and summary requests are borderline. Follow-up messages need a second embedding and Qdrant query.
+
+**Files:** `app/rag.py`, `app/chat.py`, `app/config.py`, `app/dependencies.py`, matching tests, `.env.example`, and documentation.

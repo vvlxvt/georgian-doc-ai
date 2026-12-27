@@ -205,10 +205,8 @@ def test_send_message_uses_recent_history_for_retrieval_and_answer(session):
     service.send_message("chat-1", "А у второго?")
 
     assert rag.calls == [("А у второго?", ["doc-1"])]
-    assert rag.last_kwargs["retrieval_query"] == (
-        "Предыдущий вопрос: Какой срок у первого договора?\n"
-        "Предыдущий ответ: Первый договор действует один год. [стр. 1]\n"
-        "Текущий вопрос: А у второго?"
+    assert rag.last_kwargs["follow_up_query"] == (
+        "Какой срок у первого договора?\nА у второго?"
     )
     assert rag.last_kwargs["conversation_history"] == [
         ConversationMessage(
@@ -255,3 +253,25 @@ def test_send_message_caps_history_chars_and_keeps_most_recent_context(session):
     assert history[-1].content.startswith("Recent answer:")
     assert history[0].content.startswith("Recent question:")
     assert all("old " not in message.content for message in history)
+
+
+def test_send_message_without_history_has_no_follow_up_query(session):
+    repository = FakeChatRepository(session, {"chat-1": make_chat("chat-1", "doc-1")})
+    rag = FakeRAGPipeline()
+
+    ChatService(session, repository, rag).send_message("chat-1", "Вопрос")
+
+    assert rag.last_kwargs["follow_up_query"] is None
+
+
+def test_follow_up_query_is_limited_to_recent_short_questions(session):
+    repository = FakeChatRepository(session, {"chat-1": make_chat("chat-1", "doc-1")})
+    repository.history_messages = [
+        Message(id=str(index), role=MessageRole.USER, content=content)
+        for index, content in enumerate(["oldest", "a" * 900, "recent"])
+    ]
+    rag = FakeRAGPipeline()
+
+    ChatService(session, repository, rag).send_message("chat-1", "current")
+
+    assert rag.last_kwargs["follow_up_query"] == f"{'a' * 500}\nrecent\ncurrent"

@@ -157,10 +157,13 @@ All operational settings are environment-backed; see `.env.example` for the full
 | `CHUNK_MAX_LENGTH`                      | `1000`                      | Characters, not tokens                                               |
 | `CHUNK_OVERLAP`                         | `100`                       | Words of overlap between chunks                                      |
 | `MIN_TEXT_LENGTH`                       | `20`                        | Native text shorter than this many characters falls back to OCR      |
+| `RETRIEVAL_SCORE_THRESHOLD`             | `0.35`                      | Minimum cosine similarity of a retrieved chunk, 0-1; `0` disables it |
 
 `OPENROUTER_SUPPORTS_STRUCTURED_OUTPUT` and `OPENROUTER_SUPPORTS_JSON_MODE`
 describe configured provider capabilities. The current answer pipeline requests
 plain text and does not send a response schema.
+
+`RETRIEVAL_SCORE_THRESHOLD` is calibrated for `BAAI/bge-m3` and must be recalibrated for another embedding model.
 
 Changing `EMBEDDING_MODEL` or `EMBEDDING_SIZE` requires a compatible Qdrant collection and re-indexing all documents with `main.py reindex`; when the vector size changes, set a new `QDRANT_COLLECTION` first. `QdrantVectorStore` refuses to start against a collection whose vector size or distance does not match, so the mismatch surfaces at startup rather than at indexing time.
 
@@ -210,9 +213,15 @@ one-shot search across the entire library.
   network without authentication and authorization.
 - **No authentication:** The initial chat MVP has no login or access control.
 - **History limit:** Retrieval uses a bounded window of recent turns; older
-  history is not sent to the LLM. Recent turns help resolve follow-up questions
-  and form the retrieval query, capped at 6,000 characters. Only
-  selected-document chunks are evidence for answers.
+  history is not sent to the LLM. Recent turns, capped at 6,000 characters, help resolve follow-up questions.
+  Retrieval searches the current question on its own and, separately, together
+  with the last two user questions; both rankings are interleaved, so an earlier
+  topic cannot displace matches for the current question. Only selected-document
+  chunks are evidence for answers.
+- **Relevance threshold:** Chunks scoring below `RETRIEVAL_SCORE_THRESHOLD` are
+  dropped. If none remain, the fixed "insufficient information" answer is
+  returned without calling the LLM. Broad requests such as "summarize the
+  document" score close to the default; lower the threshold if they fail.
 - **Citations only:** Stored source references contain document ID, page
   number, and chunk ID — never the retrieved source text itself.
 - **Failed answers are not saved:** LLM failures store neither the question

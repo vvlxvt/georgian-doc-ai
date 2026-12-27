@@ -36,6 +36,7 @@ def test_settings_have_expected_defaults(monkeypatch):
     assert config.chunk_max_length == 1000
     assert config.chunk_overlap == 100
     assert config.min_text_length == 20
+    assert config.retrieval_score_threshold == 0.35
 
 
 def test_settings_read_environment_overrides(monkeypatch):
@@ -108,3 +109,9 @@ def test_settings_are_immutable():
 
     with pytest.raises(Exception):
         config.qdrant_url = "http://example.com"
+
+
+@pytest.mark.parametrize("value", [-0.1, 1.1])
+def test_settings_reject_invalid_retrieval_threshold(value):
+    with pytest.raises(ValidationError):
+        Settings(retrieval_score_threshold=value, _env_file=None)

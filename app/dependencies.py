@@ -105,6 +105,7 @@ def create_rag_pipeline() -> RAGPipeline:
         retriever=retriever,
         context_builder=context_builder,
         answer_generator=answer_generator,
+        score_threshold=settings.retrieval_score_threshold or None,
     )
 
 

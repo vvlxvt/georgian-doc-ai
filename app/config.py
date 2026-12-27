@@ -45,5 +45,8 @@ class Settings(BaseSettings):
     chunk_overlap: int = 100
     min_text_length: int = 20
 
+    # Minimum cosine similarity; calibrated for BAAI/bge-m3, 0 disables it.
+    retrieval_score_threshold: float = Field(default=0.35, ge=0, le=1)
+
 
 settings = Settings()
