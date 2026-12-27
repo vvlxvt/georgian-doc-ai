@@ -1339,8 +1339,9 @@ def test_send_message_persists_user_and_assistant(web_session_factory, monkeypat
         0
     ]
     assert composer.endswith(">")
-    assert "Использованные страницы" not in second_response.text
-    assert 'class="message-sources"' not in history_response.text
+    assert [item.status_code for item in second_response.history] == [303]
+    assert second_response.url.path == f"/chats/{chat_id}"
+    assert history_response.text.count('class="message-sources"') == 2
     expected_history = [
         "Каков срок договора?",
         "Первый ответ. [стр. 1]",
@@ -1395,6 +1396,7 @@ def test_send_message_maps_llm_failures_to_safe_guidance(
     assert response.status_code == 200
     assert "ограничил частоту запросов" in response.text
     assert "raw provider body" not in response.text
+    assert ">Каков срок?</textarea>" in response.text
     assert log_records == [
         (
             "Chat message LLM processing failed",
@@ -1489,6 +1491,7 @@ def test_send_message_hides_unexpected_failure_details(
     assert response.status_code == 200
     assert "Не удалось получить ответ" in response.text
     assert "private internal details" not in response.text
+    assert ">Вопрос после сбоя</textarea>" in response.text
     assert log_records == [
         (
             "Chat message processing failed",
@@ -1720,3 +1723,74 @@ def test_delete_chat_cascades_to_messages(web_session_factory):
 
         assert session.get(Chat, chat_id) is None
         assert session.get(Message, message_id) is None
+
+
+def test_chat_view_lists_only_cited_sources_by_document(
+    web_session_factory, monkeypatch, tmp_path
+):
+    from app import web_routes
+    from app.models import Chat, Message, MessageRole
+
+    monkeypatch.setattr(web_routes, "ORIGINAL_DOCUMENT_DIRECTORY", tmp_path)
+    monkeypatch.setattr(web_routes, "INPUT_DOCUMENT_DIRECTORY", tmp_path)
+    (tmp_path / f"{'a' * 64}.pdf").write_bytes(b"%PDF-1.7")
+
+    def source(document_id, page_number, document_number=None):
+        return {
+            "document_id": document_id,
+            "page_number": page_number,
+            "chunk_id": "chunk",
+            "document_number": document_number,
+        }
+
+    legacy_source = source("first", 5)
+    del legacy_source["document_number"]
+    answers = [
+        (
+            "Срок год [док. 1, стр. 3]. Штраф есть [док. 3, стр. 7].",
+            [source("first", 3, 1), source("second", 3, 2), source("gone", 7, 3)],
+        ),
+        ("Старый ответ [стр. 5].", [legacy_source, source("first", 6)]),
+    ]
+    with web_session_factory() as session:
+        documents = [
+            Document(id="first", filename="<first>.pdf", file_hash="a" * 64),
+            Document(id="second", filename="second.pdf", file_hash="b" * 64),
+        ]
+        messages = [
+            Message(
+                role=MessageRole.ASSISTANT,
+                content=content,
+                sources_json=json.dumps(sources),
+            )
+            for content, sources in answers
+        ]
+        messages.append(
+            Message(
+                role=MessageRole.ASSISTANT,
+                content="Повреждено [стр. 1].",
+                sources_json="{broken",
+            )
+        )
+        session.add(
+            Chat(id="chat", title="Chat", documents=documents, messages=messages)
+        )
+        session.commit()
+
+    with TestClient(create_app(session_factory=web_session_factory)) as client:
+        response = client.get("/chats/chat")
+
+    assert response.status_code == 200
+    blocks = [
+        " ".join(block.split("</ul>")[0].split())
+        for block in response.text.split('<ul class="sources-list">')[1:]
+    ]
+    assert len(blocks) == 2
+    numbered = next(block for block in blocks if "док. 1" in block)
+    legacy = next(block for block in blocks if "док. 1" not in block)
+    assert "док. 1 — &lt;first&gt;.pdf" in numbered
+    assert "/documents/first/original#page=3" in numbered
+    assert "док. 3 — Документ удалён: стр. 7" in numbered
+    assert "second.pdf" not in numbered
+    assert "#page=5" in legacy
+    assert "стр. 6" not in legacy

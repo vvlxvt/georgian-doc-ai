@@ -18,10 +18,6 @@
     </p>
   </section>
 
-  {% if error %}
-    <div class="alert alert-error" role="alert">{{ error }}</div>
-  {% endif %}
-
   <div class="chat-main">
     <ol class="message-list" aria-label="История чата">
       {% if messages %}
@@ -32,6 +28,26 @@
             <span class="message-time">{{ message.created_at_display }}</span>
           </div>
           <div class="message-text">{{ message.content }}</div>
+          {% if message.source_documents %}
+            <div class="message-sources">
+              <span class="sources-label">Источники:</span>
+              <ul class="sources-list">
+                {% for source in message.source_documents %}
+                  <li>
+                    {% if source.number %}док. {{ source.number }} — {% endif %}{{ source.filename }}:
+                    {% for page in source.pages %}
+                      {% if source.original_available %}
+                        <a
+                          href="{{ url_for('document_original', document_id=source.id) }}#page={{ page }}"
+                          target="_blank"
+                          rel="noopener"
+                        >стр. {{ page }}</a>{% else %}стр. {{ page }}{% endif %}{% if not loop.last %}, {% endif %}
+                    {% endfor %}
+                  </li>
+                {% endfor %}
+              </ul>
+            </div>
+          {% endif %}
           {% if message.role == "user" %}
             <button class="message-edit-question" type="button" data-edit-question>
               Редактировать вопрос
@@ -45,6 +61,10 @@
         </li>
       {% endif %}
     </ol>
+
+    {% if error %}
+      <div class="alert alert-error" role="alert">{{ error }}</div>
+    {% endif %}
 
     <form
       class="chat-composer"

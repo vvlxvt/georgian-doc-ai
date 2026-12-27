@@ -24,13 +24,16 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, inspect, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.chat import ChatService
+from app.chat import ChatService, load_source_references
+from app.citations import cited_sources
+from app.context import SourceReference
 from app.llm import LLMError, LLMErrorCategory
 from app.models import (
     Chat,
     Document,
     DocumentPage,
     Message,
+    MessageRole,
     PageStatus,
     chat_documents,
 )
@@ -64,11 +67,59 @@ def _format_datetime(value):
     return str(value)[:16]
 
 
-def _messages_for_display(messages):
-    """Attach formatted timestamps to messages."""
+def _messages_for_display(session: Session, messages: list[Message]) -> list[Message]:
+    """Attach formatted timestamps and cited sources to messages."""
+    references = {
+        message.id: _cited_references(message)
+        for message in messages
+        if message.role == MessageRole.ASSISTANT
+    }
+    document_ids = {
+        reference.document_id for items in references.values() for reference in items
+    }
+    documents = {
+        document.id: document
+        for document in session.scalars(
+            select(Document).where(Document.id.in_(document_ids))
+        )
+    }
+    original_ids = {
+        document_id
+        for document_id, document in documents.items()
+        if _original_document_path(document) is not None
+    }
+
     for message in messages:
         message.created_at_display = _format_datetime(message.created_at)
+        pages: dict[tuple[int, str], set[int]] = {}
+        for reference in references.get(message.id, ()):
+            key = (reference.document_number or 0, reference.document_id)
+            pages.setdefault(key, set()).add(reference.page_number)
+        message.source_documents = [
+            {
+                "id": document_id,
+                "number": number or None,
+                "filename": (
+                    documents[document_id].filename
+                    if document_id in documents
+                    else "Документ удалён"
+                ),
+                "original_available": document_id in original_ids,
+                "pages": sorted(page_numbers),
+            }
+            for (number, document_id), page_numbers in sorted(pages.items())
+        ]
     return messages
+
+
+def _cited_references(message: Message) -> tuple[SourceReference, ...]:
+    try:
+        references = load_source_references(message.sources_json)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        logger.warning("Stored message sources are invalid", exc_info=True)
+        return ()
+    # Older messages stored every retrieved source, not only the cited ones.
+    return cited_sources(message.content, references)
 
 
 ORIGINAL_DOCUMENT_DIRECTORY = Path(__file__).resolve().parents[1] / "data" / "documents"
@@ -682,7 +733,7 @@ def chat_view(
     chat = repository.get(chat_id)
     if chat is None:
         raise HTTPException(status_code=404, detail="Чат не найден")
-    messages = _messages_for_display(chat.messages)
+    messages = _messages_for_display(session, chat.messages)
     return templates.TemplateResponse(
         request=request,
         name="chat.html",
@@ -714,7 +765,6 @@ def send_message(
 
     content_stripped = content.strip()
     error = None
-    rag_result = None
     status_code = 200
 
     if not content_stripped:
@@ -760,12 +810,18 @@ def send_message(
             session.rollback()
             logger.exception("Chat message processing failed")
             error = "Не удалось отправить сообщение. Проверьте доступность служб."
-            rag_result = None
             status_code = 503
+
+    if error is None:
+        # Redirect so that reloading the page does not send the question again.
+        return RedirectResponse(
+            url=router.url_path_for("chat_view", chat_id=chat_id),
+            status_code=303,
+        )
 
     # Re-fetch chat and messages after possible state change
     chat = repository.get(chat_id)
-    messages = _messages_for_display(chat.messages) if chat else []
+    messages = _messages_for_display(session, chat.messages) if chat else []
 
     return templates.TemplateResponse(
         request=request,
@@ -774,7 +830,7 @@ def send_message(
             "chat": chat,
             "messages": messages,
             "error": error,
-            "content": content if status_code == 422 else "",
+            "content": content,
             "llm_model_name": llm_model_name,
             "max_question_chars": MAX_QUESTION_CHARS,
         },

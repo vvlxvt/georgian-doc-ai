@@ -152,3 +152,21 @@ def test_context_builder_skips_results_with_invalid_source_metadata():
     assert "Valid source" in built.text
     assert "No document ID" not in built.text
     assert "Invalid page number" not in built.text
+
+
+def test_context_numbers_sources_when_several_documents_are_searched():
+    results = [
+        SearchResult(
+            id="chunk",
+            score=0.9,
+            payload={"document_id": "second", "page_number": 3, "text": "Text"},
+        )
+    ]
+
+    built = ContextBuilder().build_context(results, ["first", "second"])
+    single = ContextBuilder().build_context(results, ["second"])
+
+    assert built.sources[0].document_number == 2
+    assert "НАЧАЛО_ИСТОЧНИКА [док. 2, стр. 3]" in built.text
+    assert single.sources[0].document_number is None
+    assert "НАЧАЛО_ИСТОЧНИКА [стр. 3]" in single.text

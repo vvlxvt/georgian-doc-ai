@@ -5,10 +5,16 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
+from app.citations import (
+    CITATION_PATTERN,
+    cited_sources,
+    is_available,
+    parse_citations,
+)
 from app.context import BuiltContext, SourceRecord, SourceReference
 from app.llm import LLMError, LLMErrorCategory, LLMRequest, LLMResponse, LLMService
 
-ANSWER_PROMPT_VERSION = "answer-v3"
+ANSWER_PROMPT_VERSION = "answer-v4"
 INSUFFICIENT_INFORMATION_ANSWER = (
     "В предоставленных документах недостаточно информации для ответа."
 )
@@ -27,11 +33,11 @@ _SYSTEM_PROMPT = """Ты отвечаешь на вопрос о докумен�
 которых нет в источниках. Если источников недостаточно, ответь ровно:
 «В предоставленных документах недостаточно информации для ответа.»"""
 
-_PAGE_CITATION_PATTERN = re.compile(
-    r"\[\s*стр\.?\s*" r"(\d+(?:\s*(?:[,;–—-]|и)\s*(?:стр\.?\s*)?\d+)*)" r"\s*\]",
-    re.IGNORECASE,
-)
-_PAGE_RANGE_PATTERN = re.compile(r"(\d+)(?:\s*[–—-]\s*(?:стр\.?\s*)?(\d+))?")
+_MULTI_DOCUMENT_INSTRUCTIONS = """
+
+Источники взяты из нескольких документов. Вместо [стр. N] используй формат
+[док. M, стр. N], копируя номер документа и страницы из заголовка источника."""
+
 _SENTENCE_END_PATTERN = re.compile(r"[.!?…]+[\"»”)]*")
 _LIST_MARKER_PATTERN = re.compile(r"(?:^|\n)[ \t]*\d+$")
 _TRAILING_WORD_PATTERN = re.compile(r"[^\W\d_]+$")
@@ -46,21 +52,6 @@ _LEADING_ABBREVIATIONS = frozenset(
 _NUMERIC_ABBREVIATIONS = _LEADING_ABBREVIATIONS | frozenset(
     "гг руб коп тыс млн млрд стр тел".split()
 )
-
-
-def _cited_page_ranges(text: str) -> list[tuple[int, int]]:
-    return [
-        (int(match.group(1)), int(match.group(2) or match.group(1)))
-        for citation in _PAGE_CITATION_PATTERN.finditer(text)
-        for match in _PAGE_RANGE_PATTERN.finditer(citation.group(1))
-    ]
-
-
-def _is_available_range(start: int, end: int, available_pages: set[int]) -> bool:
-    # The size check avoids expanding an arbitrarily large model-supplied range.
-    return 0 <= end - start < len(available_pages) and all(
-        page in available_pages for page in range(start, end + 1)
-    )
 
 
 def _is_sentence_boundary(text: str, match: re.Match[str]) -> bool:
@@ -189,7 +180,11 @@ class AnswerGenerator:
             )
         prompt = f"{history}Источники:\n{context.text}\n\nТекущий вопрос:\n{question}"
         return LLMRequest(
-            system_prompt=_SYSTEM_PROMPT,
+            system_prompt=(
+                _SYSTEM_PROMPT + _MULTI_DOCUMENT_INSTRUCTIONS
+                if any(source.document_number for source in context.sources)
+                else _SYSTEM_PROMPT
+            ),
             prompt=prompt,
             prompt_version=ANSWER_PROMPT_VERSION,
         )
@@ -218,7 +213,7 @@ class AnswerGenerator:
         if text == INSUFFICIENT_INFORMATION_ANSWER:
             return INSUFFICIENT_INFORMATION_ANSWER
 
-        citations = list(_PAGE_CITATION_PATTERN.finditer(text))
+        citations = list(CITATION_PATTERN.finditer(text))
         if not citations:
             raise cls._response_error(
                 response,
@@ -226,21 +221,17 @@ class AnswerGenerator:
                 "The LLM response did not contain page citations.",
             )
 
-        available_pages = {source.page_number for source in sources}
-        if not all(
-            _is_available_range(start, end, available_pages)
-            for start, end in _cited_page_ranges(text)
-        ):
+        if not all(is_available(cited, sources) for cited in parse_citations(text)):
             raise cls._response_error(
                 response,
                 LLMErrorCategory.VALIDATION,
                 "The answer referenced a page outside the retrieved sources.",
             )
 
-        text_without_citations = _PAGE_CITATION_PATTERN.sub("", text)
+        text_without_citations = CITATION_PATTERN.sub("", text)
         sentence_spans = _sentence_spans(text_without_citations)
         citation_offsets = [
-            len(_PAGE_CITATION_PATTERN.sub("", text[: citation.start()]).rstrip())
+            len(CITATION_PATTERN.sub("", text[: citation.start()]).rstrip())
             for citation in citations
         ]
         if not sentence_spans or any(
@@ -277,8 +268,9 @@ class AnswerGenerator:
                 document_id=source.document_id,
                 page_number=source.page_number,
                 chunk_id=source.chunk_id,
+                document_number=source.document_number,
             )
-            for source in sources
+            for source in cited_sources(text, sources)
         )
         return ChatAnswerResult(
             answer=text,

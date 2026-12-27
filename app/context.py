@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from app.retrieval import SearchResult
@@ -10,6 +11,14 @@ class SourceRecord:
     document_id: str
     page_number: int
     text: str
+    # Position among the searched documents; None when only one is searched.
+    document_number: int | None = None
+
+    @property
+    def citation(self) -> str:
+        if self.document_number is None:
+            return f"[стр. {self.page_number}]"
+        return f"[док. {self.document_number}, стр. {self.page_number}]"
 
 
 @dataclass(frozen=True)
@@ -22,9 +31,19 @@ class ContextBuilder:
     def build(self, results: list[SearchResult]) -> str:
         return self.build_context(results).text
 
-    def build_context(self, results: list[SearchResult]) -> BuiltContext:
+    def build_context(
+        self,
+        results: list[SearchResult],
+        document_ids: Sequence[str] | None = None,
+    ) -> BuiltContext:
         if not results:
             return BuiltContext(sources=(), text="")
+
+        document_numbers = (
+            {value: number for number, value in enumerate(document_ids, start=1)}
+            if document_ids and len(document_ids) > 1
+            else {}
+        )
 
         sources: list[SourceRecord] = []
 
@@ -53,12 +72,13 @@ class ContextBuilder:
                     document_id=document_id.strip(),
                     page_number=page_number,
                     text=text,
+                    document_number=document_numbers.get(document_id.strip()),
                 )
             )
 
         sections = [
             (
-                f"НАЧАЛО_ИСТОЧНИКА [стр. {source.page_number}] "
+                f"НАЧАЛО_ИСТОЧНИКА {source.citation} "
                 f"[ID источника: {source.source_id}]\n"
                 f"{source.text}\nКОНЕЦ_ИСТОЧНИКА"
             )
@@ -77,3 +97,4 @@ class SourceReference:
     document_id: str
     page_number: int
     chunk_id: str
+    document_number: int | None = None

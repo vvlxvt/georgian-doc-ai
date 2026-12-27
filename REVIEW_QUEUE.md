@@ -1,8 +1,8 @@
 # Review Queue
 
 ## Status
-- Total: 11
-- Completed: 11
+- Total: 12
+- Completed: 12
 - Current: none
 - Blocked: 0
 
@@ -126,3 +126,12 @@ Fixed alongside this item: `PDFPage` required a `_doc_path` argument that `PDFRe
 **Limitations:** Old and new vectors of a page coexist briefly. A failure while deleting previous vectors leaves them stale until `reindex` runs. `reindex` must not run concurrently with ingestion and does not re-chunk text.
 
 **Files:** `app/pipeline.py`, `app/indexing.py`, `app/reindexing.py`, vector stores, `app/dependencies.py`, `main.py`, `app/templates/index.html` (stage order), matching tests, and documentation.
+
+### 12. [x] Show cited sources and make chat sending safe to reload
+**Review:** Stored sources were not displayed, and `[стр. N]` did not identify the document in multi-document chats. A failed request discarded the question, and reloading a successful one sent it again.
+
+**Changes:** Extend domain rule 7: when several documents are searched, sources are numbered in a stable filename order and cited as `[док. M, стр. N]`. Persist and display only cited sources, with links to the original page. Redirect after a successful send, keep the question after a failure, and show the error next to the composer.
+
+**Limitations:** A plain `[стр. N]` is still accepted for several documents; every retrieved document containing that page is then listed. Numbers can change for new answers after a document is deleted; stored answers keep their numbers. Reloading an error page can still resend the question after browser confirmation.
+
+**Files:** `app/citations.py`, `app/answer.py`, `app/context.py`, `app/rag.py`, `app/chat.py`, `app/web_routes.py`, `app/templates/chat.html`, `app/static/css/layout.css`, matching tests, and documentation. No migration is needed.

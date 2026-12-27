@@ -45,6 +45,21 @@ def _build_conversation_history(
     return list(reversed(history))
 
 
+def load_source_references(sources_json: str | None) -> tuple[SourceReference, ...]:
+    """Read persisted references, including ones saved without a document number."""
+    if not sources_json:
+        return ()
+    return tuple(
+        SourceReference(
+            document_id=item["document_id"],
+            page_number=item["page_number"],
+            chunk_id=item["chunk_id"],
+            document_number=item.get("document_number"),
+        )
+        for item in json.loads(sources_json)
+    )
+
+
 @dataclass(frozen=True)
 class ChatSendResult:
     """Result of sending a message in a chat.
@@ -92,7 +107,14 @@ class ChatService:
         if chat is None:
             raise ValueError(f"Chat '{chat_id}' not found")
 
-        document_ids = [document.id for document in chat.documents]
+        # Document numbers in citations follow this order, so keep it stable.
+        document_ids = [
+            document.id
+            for document in sorted(
+                chat.documents,
+                key=lambda document: (document.filename, document.id),
+            )
+        ]
 
         # Keep history bounded and separate from document evidence.
         recent_messages = self.chat_repository.get_recent_messages(
@@ -137,6 +159,7 @@ class ChatService:
                         "document_id": source.document_id,
                         "page_number": source.page_number,
                         "chunk_id": source.chunk_id,
+                        "document_number": source.document_number,
                     }
                     for source in answer_result.sources
                 ]
@@ -156,13 +179,6 @@ class ChatService:
         return ChatSendResult(
             user_message=user_message,
             assistant_message=assistant_message,
-            sources=tuple(
-                SourceReference(
-                    document_id=source.document_id,
-                    page_number=source.page_number,
-                    chunk_id=source.chunk_id,
-                )
-                for source in answer_result.sources
-            ),
+            sources=answer_result.sources,
             error=None,
         )

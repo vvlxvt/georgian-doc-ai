@@ -32,7 +32,7 @@ class RAGPipeline:
             document_ids=document_ids,
         )
 
-        context = self.context_builder.build_context(results)
+        context = self.context_builder.build_context(results, document_ids)
 
         return self.answer_generator.generate(
             question=question,
@@ -57,7 +57,7 @@ class RAGPipeline:
             document_ids=document_ids,
         )
 
-        context = self.context_builder.build_context(results)
+        context = self.context_builder.build_context(results, document_ids)
 
         return self.answer_generator.generate_with_sources(
             question=question,

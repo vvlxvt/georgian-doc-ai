@@ -470,13 +470,23 @@
 .message-sources {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   gap: 0.35rem;
+  font-size: 0.8rem;
 }
 
 .sources-label {
   color: var(--color-muted);
-  font-size: 0.8rem;
+}
+
+.sources-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sources-list a {
+  color: var(--color-accent-dark);
 }
 
 .empty-chat {

@@ -94,8 +94,9 @@ PDF in `data/input/`; the file's SHA-256 is verified before it is served.
 Documents indexed from elsewhere do not retain their source path and need to
 be uploaded through the UI to make the original available. Deleting a document
 removes its SQLite records, matching Qdrant vectors, and hash-named uploaded
-original; matching files in `data/input/` are kept. Chat pages display answers
-with their validated source references.
+original; matching files in `data/input/` are kept. Chat pages list the
+cited documents and pages under each answer, linked to the original PDF when it
+is available.
 
 Selecting a PDF on the upload page immediately starts its upload and indexing;
 there is no separate submit button. The page streams live pipeline updates to
@@ -110,7 +111,8 @@ remaining pages.
 The Stepper also shows the actual number of pages remaining, decrementing only
 after each page's extraction/OCR, storage, and indexing work has finished; it
 does not estimate time or percentage progress.
-Answers use ordinary Russian text with `[стр. N]` page citations. The
+Answers use ordinary Russian text with `[стр. N]` page citations, or
+`[док. M, стр. N]` when the chat covers several documents. The
 application checks that cited page numbers occur in the retrieved results and
 that each detected sentence has a citation. This membership check does not
 prove that a source factually supports the associated claim.
@@ -120,7 +122,7 @@ retrieval, provider completion, and answer validation. User messages and
 answers are persisted in SQLite; prompts, retrieved text, and raw provider
 responses are not. The selected provider still receives request content and
 applies its own retention and data-handling terms. The prompt is versioned in `app/answer.py`
-(`answer-v3`). The model is asked for ordinary text rather than a fixed JSON
+(`answer-v4`). The model is asked for ordinary text rather than a fixed JSON
 schema because OpenRouter's automatic model selection may return varying
 formats. Empty output, missing page citations, and citations to pages absent
 from the retrieved results are rejected. This does not validate factual
@@ -182,7 +184,8 @@ one-shot search across the entire library.
    and submit. The answer includes `[стр. N]` citations backed by the
    retrieved chunks. The question and answer are saved together only after an
    answer is produced; a failed LLM request does not add an unanswered question
-   to chat history.
+   to chat history and keeps the question in the composer. A successful send
+   redirects back to the chat, so reloading the page does not send it again.
 3. **View history:** Reopening a chat displays all persisted user and
    assistant messages with their source page references. The message list can
    be scrolled, and a previous question can be loaded into the composer,
@@ -212,8 +215,8 @@ one-shot search across the entire library.
   selected-document chunks are evidence for answers.
 - **Citations only:** Stored source references contain document ID, page
   number, and chunk ID — never the retrieved source text itself.
-- **No automatic retries:** LLM failures leave the user message persisted
-  without a fabricated assistant answer.
+- **Failed answers are not saved:** LLM failures store neither the question
+  nor a fabricated assistant answer.
 
 ### Limitations
 

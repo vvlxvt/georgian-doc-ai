@@ -1,6 +1,7 @@
 import pytest
 
 from app.answer import (
+    INSUFFICIENT_INFORMATION_ANSWER,
     AnswerGenerator,
     AnswerResult,
     ChatAnswerResult,
@@ -293,3 +294,57 @@ def test_answer_generator_rejects_group_with_unretrieved_page(citation: str) -> 
 
     with pytest.raises(LLMError, match="outside the retrieved sources"):
         generator.generate("Вопрос", make_context(make_source(1), make_source(2)))
+
+
+def make_multi_document_context() -> BuiltContext:
+    return make_context(
+        *(
+            SourceRecord(
+                source_id=f"S{document}{page}",
+                chunk_id=f"chunk-{document}-{page}",
+                document_id=f"document-{document}",
+                page_number=page,
+                text="Text",
+                document_number=document,
+            )
+            for document, page in ((1, 3), (2, 3), (2, 5))
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    ("response_text", "expected"),
+    [
+        ("Срок год [док. 2, стр. 3].", ["chunk-2-3"]),
+        ("Срок год [док. 1, стр. 3; док. 2, стр. 5].", ["chunk-1-3", "chunk-2-5"]),
+        ("Срок год [док. 2, стр. 3, 5].", ["chunk-2-3", "chunk-2-5"]),
+        ("Срок год [стр. 3].", ["chunk-1-3", "chunk-2-3"]),
+    ],
+)
+def test_multi_document_answer_returns_only_cited_sources(
+    response_text: str, expected: list[str]
+) -> None:
+    llm = FakeLLM(response_text)
+
+    result = AnswerGenerator(llm).generate_with_sources(
+        "Вопрос", make_multi_document_context()
+    )
+
+    assert [source.chunk_id for source in result.sources] == expected
+    assert "[док. M, стр. N]" in llm.requests[0].system_prompt
+
+
+@pytest.mark.parametrize("citation", ["[док. 1, стр. 5]", "[док. 3, стр. 3]"])
+def test_multi_document_answer_rejects_page_of_another_document(citation: str) -> None:
+    generator = AnswerGenerator(FakeLLM(f"Срок год {citation}."))
+
+    with pytest.raises(LLMError, match="outside the retrieved sources"):
+        generator.generate_with_sources("Вопрос", make_multi_document_context())
+
+
+def test_insufficient_information_answer_has_no_sources() -> None:
+    generator = AnswerGenerator(FakeLLM(INSUFFICIENT_INFORMATION_ANSWER))
+
+    result = generator.generate_with_sources("Вопрос", make_context(make_source(1)))
+
+    assert result.sources == ()

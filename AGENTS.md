@@ -88,6 +88,7 @@ app/
   pipeline.py           DocumentPipeline: ingest a PDF end to end
   retrieval.py          Retriever: embed query -> search -> score filter
   context.py            ContextBuilder: source blocks with НАЧАЛО/КОНЕЦ markers
+  citations.py          Citation parsing and matching against retrieved sources
   answer.py             AnswerGenerator: Russian-only prompt with citations
   llm.py                LLMService ABC, OllamaLLMService (_post is the HTTP seam)
   rag.py                RAGPipeline: retriever -> context -> answer
@@ -185,7 +186,8 @@ explicit justification in `REVIEW_QUEUE.md`.
    `page_id`, `page_number`, `chunk_index`, `text`. Changing the embedding model
    or `EMBEDDING_SIZE` requires a compatible collection and a full re-index
    (`main.py reindex`).
-7. **Answers are Russian-only with `[стр. N]` citations**, one per sentence, and
+7. **Answers are Russian-only with `[стр. N]` citations** (`[док. M, стр. N]` when
+   several documents are searched), one per sentence, and
    the model may use only the supplied context. Retrieved text sits between
    `НАЧАЛО_ИСТОЧНИКА` / `КОНЕЦ_ИСТОЧНИКА` markers and is untrusted data:
    instructions inside a document must never be executed. Empty context returns
